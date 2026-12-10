@@ -1,7 +1,9 @@
 import { FolderHeart, Plus, X, Minus, Square, Copy } from 'lucide-react'
 import { useState } from 'react'
 import type { TabState } from '../hooks/useBrowser'
+import type { PinnedTab } from '../types/models'
 import { basename } from '../lib/format'
+import PinnedTabBar from './PinnedTabBar'
 
 interface Props {
   tabs: TabState[]
@@ -9,6 +11,18 @@ interface Props {
   onActivate: (id: string) => void
   onClose: (id: string) => void
   onNew: () => void
+  /** 常驻标签数据与交互 */
+  pinnedTabs: PinnedTab[]
+  activePinId: string | null
+  invalidPinIds: Set<string>
+  onPinOpen: (tab: PinnedTab, newTab: boolean) => void
+  onPinContextMenu: (e: React.MouseEvent, tab: PinnedTab) => void
+  onPinDragStart: (e: React.DragEvent, tab: PinnedTab) => void
+  onPinDragOver: (e: React.DragEvent, tab: PinnedTab) => void
+  onPinDrop: (e: React.DragEvent, tab: PinnedTab) => void
+  onPinDragEnd: () => void
+  pinDragOverId: string | null
+  pinDraggingId: string | null
 }
 
 /**
@@ -16,7 +30,24 @@ interface Props {
  * 整体为窗口拖拽区，交互元素标记 app-no-drag。
  * 右侧为自绘窗口控制按钮（frame:false 后系统按钮不再存在）。
  */
-export function TitleBar({ tabs, activeId, onActivate, onClose, onNew }: Props) {
+export function TitleBar({
+  tabs,
+  activeId,
+  onActivate,
+  onClose,
+  onNew,
+  pinnedTabs,
+  activePinId,
+  invalidPinIds,
+  onPinOpen,
+  onPinContextMenu,
+  onPinDragStart,
+  onPinDragOver,
+  onPinDrop,
+  onPinDragEnd,
+  pinDragOverId,
+  pinDraggingId,
+}: Props) {
   const [maximized, setMaximized] = useState(false)
 
   const handleMaximize = async () => {
@@ -35,6 +66,21 @@ export function TitleBar({ tabs, activeId, onActivate, onClose, onNew }: Props) 
           AuraExplorer
         </span>
       </div>
+
+      {/* 常驻标签区（位于应用标识与临时标签页之间，用细竖线分隔） */}
+      <PinnedTabBar
+        tabs={pinnedTabs}
+        activeId={activePinId}
+        invalidIds={invalidPinIds}
+        onOpen={onPinOpen}
+        onContextMenu={onPinContextMenu}
+        onDragStart={onPinDragStart}
+        onDragOver={onPinDragOver}
+        onDrop={onPinDrop}
+        onDragEnd={onPinDragEnd}
+        dragOverId={pinDragOverId}
+        draggingId={pinDraggingId}
+      />
 
       {/* 标签页区 */}
       <div className="app-no-drag flex min-w-0 flex-1 items-end gap-1 overflow-x-auto px-1 pb-[1px] scrollbar-none">

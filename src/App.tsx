@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, FolderOpen, Pencil, Scissors, Trash2, ClipboardPaste, FolderSearch } from 'lucide-react'
+import {
+  Copy,
+  FolderOpen,
+  Pencil,
+  Scissors,
+  Trash2,
+  ClipboardPaste,
+  FolderSearch,
+  Pin,
+  Palette,
+  ArrowLeft,
+  ArrowRight,
+  PinOff,
+} from 'lucide-react'
 import type { DriveInfo, FileEntry, KnownFolder } from './types/ipc'
-import type { SortField } from './types/models'
+import type { PinnedTab, SortField } from './types/models'
 import { useBrowser } from './hooks/useBrowser'
 import { useFileActions } from './hooks/useFileActions'
+import { usePinnedTabs } from './hooks/usePinnedTabs'
 import TitleBar from './components/TitleBar'
 import Sidebar from './components/Sidebar'
 import NavigationBar from './components/NavigationBar'
@@ -14,10 +28,11 @@ import StatusBar from './components/StatusBar'
 import ContextMenu, { type ContextMenuState, type MenuItem } from './components/ContextMenu'
 import ConfirmDialog, { type ConfirmState } from './components/ConfirmDialog'
 import ToastStack from './components/ToastStack'
+import PinDialog, { type PinDialogState } from './components/PinDialog'
 
 /**
- * 应用壳（M2）：Win11 Fluent 四区布局
- * 标题栏(标签页) / 导航栏 / 工具栏 / [左侧栏 + 文件区] / 状态栏
+ * 应用壳（M3）：Win11 Fluent 布局 + 自定义常驻文件夹标签
+ * 标题栏(常驻标签 | 临时标签页) / 导航栏 / 工具栏 / [左侧栏 + 文件区] / 状态栏
  */
 export default function App() {
   const browser = useBrowser()
@@ -27,10 +42,15 @@ export default function App() {
   const [drives, setDrives] = useState<DriveInfo[]>([])
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
+  const [pinDialog, setPinDialog] = useState<PinDialogState | null>(null)
+  /** 拖拽排序状态 */
+  const [pinDragId, setPinDragId] = useState<string | null>(null)
+  const [pinDragOverId, setPinDragOverId] = useState<string | null>(null)
   /** 当前右键菜单的点击分发函数（ref 避免每次渲染重建闭包） */
   const menuHandlerRef = useRef<(id: string) => void>(() => {})
 
   const { active, visibleEntries, selectedEntries } = browser
+  const pinned = usePinnedTabs(active?.path ?? '')
 
   // 初始化：读取常用位置与盘符；默认进入桌面（若存在）
   useEffect(() => {
@@ -113,6 +133,185 @@ export default function App() {
     browser.setRenaming(created)
   }, [actions, active.path, browser])
 
+  /** 打开常驻标签：校验路径 → 有效则导航，失效则友好提示 */
+  const openPinned = useCallback(
+    async (tab: PinnedTab, newTab: boolean) => {
+      const valid = await pinned.validate(tab.id)
+      if (!valid) {
+        setConfirm({
+          title: '该文件夹不存在或已移动',
+          message: `「${tab.alias}」指向的文件夹已不可访问（可能被删除、移动，或所在磁盘/U 盘已拔出）。\n\n路径：${tab.path}`,
+          confirmLabel: '移除该标签',
+          danger: true,
+          onConfirm: () => {
+            void pinned.remove(tab.id).then((ok) => {
+              if (ok) actions.toast('success', `已移除标签「${tab.alias}」`)
+            })
+          },
+        })
+        return
+      }
+
+      if (newTab) browser.openTab(tab.path)
+      else await browser.navigate(tab.path)
+    },
+    [pinned, browser, actions],
+  )
+
+  /** 打开「钉为常驻标签」浮窗（已固定时进入编辑） */
+  const openPinDialog = useCallback(
+    (targetPath?: string, editTab?: PinnedTab) => {
+      if (editTab) {
+        setPinDialog({
+          path: editTab.path,
+          defaultAlias: editTab.alias,
+          editId: editTab.id,
+          initialAlias: editTab.alias,
+          initialColor: editTab.color,
+          onSave: (alias, color) => {
+            void pinned.update({ id: editTab.id, alias, color }).then((ok) => {
+              if (ok) actions.toast('success', `已更新标签「${alias}」`)
+              else actions.toast('error', '更新标签失败')
+            })
+          },
+        })
+        return
+      }
+
+      const p = targetPath ?? active.path
+      if (!p) {
+        actions.toast('error', '请先打开一个文件夹')
+        return
+      }
+      const defaultAlias = p.replace(/[\\/]+$/, '').split('\\').filter(Boolean).pop() ?? p
+
+      setPinDialog({
+        path: p,
+        defaultAlias,
+        onSave: (alias, color) => {
+          void pinned.add({ path: p, alias, color }).then((res) => {
+            if (!res.ok) {
+              actions.toast('error', `固定失败：${res.error ?? '未知错误'}`)
+              return
+            }
+            if (res.duplicated) {
+              actions.toast('info', '该文件夹已固定，已为你定位到原标签')
+            } else {
+              actions.toast('success', `已固定「${alias}」`)
+            }
+          })
+        },
+      })
+    },
+    [active.path, pinned, actions],
+  )
+
+  /** 常驻标签右键菜单 */
+  const openPinMenu = useCallback(
+    (e: React.MouseEvent, tab: PinnedTab) => {
+      const list = [...pinned.tabs].sort((a, b) => a.order - b.order)
+      const idx = list.findIndex((t) => t.id === tab.id)
+
+      const items: MenuItem[] = [
+        { id: 'pin-open', label: '在当前标签页打开', icon: <FolderOpen size={13} /> },
+        { id: 'pin-open-new', label: '在新标签页打开', icon: <Copy size={13} /> },
+        { id: 'sep1', label: '', separator: true },
+        { id: 'pin-edit', label: '重命名 / 换颜色', icon: <Palette size={13} /> },
+        {
+          id: 'pin-left',
+          label: '左移',
+          icon: <ArrowLeft size={13} />,
+          disabled: idx <= 0,
+        },
+        {
+          id: 'pin-right',
+          label: '右移',
+          icon: <ArrowRight size={13} />,
+          disabled: idx < 0 || idx >= list.length - 1,
+        },
+        { id: 'sep2', label: '', separator: true },
+        { id: 'pin-remove', label: '取消固定（移除标签）', danger: true, icon: <PinOff size={13} /> },
+      ]
+
+      setMenu({ x: e.clientX, y: e.clientY, items })
+
+      menuHandlerRef.current = (id: string) => {
+        switch (id) {
+          case 'pin-open':
+            void openPinned(tab, false)
+            break
+          case 'pin-open-new':
+            void openPinned(tab, true)
+            break
+          case 'pin-edit':
+            openPinDialog(tab.path, tab)
+            break
+          case 'pin-left':
+            void pinned.move(tab.id, 'left')
+            break
+          case 'pin-right':
+            void pinned.move(tab.id, 'right')
+            break
+          case 'pin-remove':
+            setConfirm({
+              title: '取消固定',
+              message: `将移除标签「${tab.alias}」。\n\n注意：只会移除标签记录，磁盘上的文件夹不会被删除。`,
+              confirmLabel: '移除标签',
+              danger: true,
+              onConfirm: () => {
+                void pinned.remove(tab.id).then((ok) => {
+                  if (ok) actions.toast('success', `已移除标签「${tab.alias}」`)
+                  else actions.toast('error', '移除失败')
+                })
+              },
+            })
+            break
+        }
+      }
+    },
+    [pinned, openPinned, openPinDialog, actions],
+  )
+
+  /** 拖拽排序 */
+  const onPinDragStart = useCallback((e: React.DragEvent, tab: PinnedTab) => {
+    setPinDragId(tab.id)
+    e.dataTransfer.effectAllowed = 'move'
+    // 必须 setData 才能在部分环境下触发 drop
+    e.dataTransfer.setData('text/plain', tab.id)
+  }, [])
+
+  const onPinDragOver = useCallback((e: React.DragEvent, tab: PinnedTab) => {
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    setPinDragOverId(tab.id)
+  }, [])
+
+  const onPinDrop = useCallback(
+    (e: React.DragEvent, target: PinnedTab) => {
+      e.preventDefault()
+      const fromId = pinDragId
+      setPinDragId(null)
+      setPinDragOverId(null)
+      if (!fromId || fromId === target.id) return
+
+      const list = [...pinned.tabs].sort((a, b) => a.order - b.order)
+      const fromIdx = list.findIndex((t) => t.id === fromId)
+      const toIdx = list.findIndex((t) => t.id === target.id)
+      if (fromIdx < 0 || toIdx < 0) return
+
+      const next = [...list]
+      const [moved] = next.splice(fromIdx, 1)
+      next.splice(toIdx, 0, moved)
+      void pinned.reorder(next.map((t) => t.id))
+    },
+    [pinDragId, pinned],
+  )
+
+  const onPinDragEnd = useCallback(() => {
+    setPinDragId(null)
+    setPinDragOverId(null)
+  }, [])
+
   // 右键菜单项构造
   const openFileMenu = useCallback(
     (e: React.MouseEvent, entry: FileEntry | null) => {
@@ -135,6 +334,14 @@ export default function App() {
               disabled: !actions.hasClipboard || !entry.isDirectory,
             },
             { id: 'sep2', label: '', separator: true },
+            // 仅文件夹可钉为常驻标签
+            {
+              id: 'pin',
+              label: '钉为常驻标签',
+              icon: <Pin size={13} />,
+              disabled: !entry.isDirectory,
+            },
+            { id: 'sep3', label: '', separator: true },
             { id: 'delete', label: '删除（移至回收站）', shortcut: 'Delete', danger: true, icon: <Trash2 size={13} /> },
           ]
         : [
@@ -185,6 +392,9 @@ export default function App() {
           case 'delete':
             requestDelete()
             break
+          case 'pin':
+            if (entry?.isDirectory) openPinDialog(entry.path)
+            break
           case 'newFolder':
             void handleNewFolder()
             break
@@ -199,7 +409,17 @@ export default function App() {
         }
       }
     },
-    [selectedEntries, actions, browser, active.path, handleOpen, requestDelete, handleNewFolder, menuHandlerRef],
+    [
+      selectedEntries,
+      actions,
+      browser,
+      active.path,
+      handleOpen,
+      requestDelete,
+      handleNewFolder,
+      menuHandlerRef,
+      openPinDialog,
+    ],
   )
 
   const onMenuSelect = useCallback((id: string) => menuHandlerRef.current(id), [menuHandlerRef])
@@ -315,6 +535,17 @@ export default function App() {
         onActivate={browser.activateTab}
         onClose={browser.closeTab}
         onNew={() => browser.openTab('')}
+        pinnedTabs={[...pinned.tabs].sort((a, b) => a.order - b.order)}
+        activePinId={pinned.activePin?.id ?? null}
+        invalidPinIds={pinned.invalidIds}
+        onPinOpen={(tab, newTab) => void openPinned(tab, newTab)}
+        onPinContextMenu={openPinMenu}
+        onPinDragStart={onPinDragStart}
+        onPinDragOver={onPinDragOver}
+        onPinDrop={onPinDrop}
+        onPinDragEnd={onPinDragEnd}
+        pinDragOverId={pinDragOverId}
+        pinDraggingId={pinDragId}
       />
 
       <NavigationBar
@@ -329,6 +560,13 @@ export default function App() {
         onRefresh={() => void browser.refresh()}
         onNavigate={(p) => void browser.navigate(p)}
         onSearch={browser.setSearch}
+        isPinned={!!pinned.activePin}
+        canPin={!!active.path}
+        onPinClick={() => {
+          // 已固定 → 编辑标签；未固定 → 新建
+          if (pinned.activePin) openPinDialog(pinned.activePin.path, pinned.activePin)
+          else openPinDialog()
+        }}
       />
 
       <Toolbar
@@ -396,6 +634,7 @@ export default function App() {
 
       <ContextMenu state={menu} onClose={() => setMenu(null)} onSelect={onMenuSelect} />
       <ConfirmDialog state={confirm} onClose={() => setConfirm(null)} />
+      <PinDialog state={pinDialog} onClose={() => setPinDialog(null)} />
       <ToastStack toasts={actions.toasts} onDismiss={actions.dismissToast} />
     </div>
   )

@@ -23,13 +23,6 @@ export function Sidebar({ knownFolders, drives, currentPath, onNavigate }: Props
   return (
     <aside className="flex w-[216px] shrink-0 flex-col border-r border-aura-border bg-aura-bg">
       <div className="flex-1 overflow-y-auto px-2 py-2">
-        {/* 常驻标签预留区（M3 实装） */}
-        <Section title="常驻标签">
-          <div className="mx-1 mb-1 rounded-fluent border border-dashed border-aura-border/90 px-2.5 py-2 text-[11.5px] leading-snug text-aura-text-3">
-            M3 将在此显示自定义常驻文件夹
-          </div>
-        </Section>
-
         <Section title="常用位置">
           {knownFolders.length === 0 && (
             <p className="px-2.5 py-1.5 text-[11.5px] text-aura-text-3">读取中…</p>

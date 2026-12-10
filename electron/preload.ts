@@ -36,6 +36,14 @@ const api: AuraApi = {
     write: (key, value) => ipcRenderer.invoke(IPC.store.write, key, value),
     getUserDataPath: () => ipcRenderer.invoke(IPC.store.getUserDataPath),
   },
+  pinned: {
+    list: () => ipcRenderer.invoke(IPC.pinned.list),
+    add: (payload) => ipcRenderer.invoke(IPC.pinned.add, payload),
+    update: (payload) => ipcRenderer.invoke(IPC.pinned.update, payload),
+    remove: (id) => ipcRenderer.invoke(IPC.pinned.remove, id),
+    reorder: (ids) => ipcRenderer.invoke(IPC.pinned.reorder, ids),
+    validate: (ids) => ipcRenderer.invoke(IPC.pinned.validate, ids),
+  },
 }
 
 contextBridge.exposeInMainWorld('aura', api)

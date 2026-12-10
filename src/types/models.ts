@@ -1,24 +1,43 @@
 /** 业务数据模型（渲染进程使用） */
 
-/** 常驻标签，持久化于 userData/data/tags.json */
-export interface PinnedTag {
+/** 常驻标签，持久化于 <userData>/pinned-tabs.json */
+export interface PinnedTab {
   id: string
-  /** 文件夹绝对路径，唯一键 */
+  /** 文件夹绝对路径（唯一键，比较时忽略大小写与末尾分隔符） */
   path: string
   /** 用户自定义别名，1~32 字符 */
   alias: string
+  /** 色点标识，取 PIN_COLORS 中的 key */
+  color: PinnedColorKey
   /** 排序权重，升序 0..n-1 */
   order: number
-  /** 图标标识，MVP 固定 'folder' */
-  icon: string
   /** ISO 时间串 */
   createdAt: string
 }
 
-export interface TagsFile {
+export interface PinnedTabsFile {
   version: number
   updatedAt: string
-  tags: PinnedTag[]
+  tabs: PinnedTab[]
+}
+
+/** Win11 柔和预设色（色点标记） */
+export const PIN_COLORS = [
+  { key: 'blue', label: '蓝', value: '#0067c0' },
+  { key: 'purple', label: '紫', value: '#8764b8' },
+  { key: 'teal', label: '青', value: '#038387' },
+  { key: 'green', label: '绿', value: '#498205' },
+  { key: 'orange', label: '橙', value: '#ca5010' },
+  { key: 'pink', label: '粉', value: '#c239b3' },
+] as const
+
+export type PinnedColorKey = (typeof PIN_COLORS)[number]['key']
+
+export const DEFAULT_PIN_COLOR: PinnedColorKey = 'blue'
+
+/** 取色值，未知 key 回退默认蓝 */
+export function pinColorValue(key: string): string {
+  return PIN_COLORS.find((c) => c.key === key)?.value ?? PIN_COLORS[0].value
 }
 
 /** 视图模式 */

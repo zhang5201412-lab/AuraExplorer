@@ -2,6 +2,7 @@ import { app, BrowserWindow, shell } from 'electron'
 import path from 'node:path'
 import { registerAppHandlers } from './ipc-main/app-handlers'
 import { registerFsHandlers } from './ipc-main/fs-handlers'
+import { registerPinnedHandlers } from './ipc-main/pinned-handlers'
 import { registerStoreHandlers } from './ipc-main/store-handlers'
 import { registerFileSchemePrivileged, registerFileProtocol } from './services/file-protocol'
 
@@ -152,6 +153,7 @@ if (!gotLock) {
     registerAppHandlers(app.getVersion())
     registerFsHandlers()
     registerStoreHandlers()
+    registerPinnedHandlers()
     createMainWindow()
 
     app.on('activate', () => {

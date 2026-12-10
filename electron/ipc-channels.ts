@@ -32,6 +32,14 @@ export const IPC = {
     write: 'store:write',
     getUserDataPath: 'store:getUserDataPath',
   },
+  pinned: {
+    list: 'pinned:list',
+    add: 'pinned:add',
+    update: 'pinned:update',
+    remove: 'pinned:remove',
+    reorder: 'pinned:reorder',
+    validate: 'pinned:validate',
+  },
 } as const
 
 /** store 允许的 key 白名单，防止路径穿越 */

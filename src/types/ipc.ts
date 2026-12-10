@@ -1,5 +1,7 @@
 /** 主进程与渲染进程共享的 IPC 类型定义。禁止在渲染进程直接 import Node 模块。 */
 
+import type { PinnedTab, PinnedTabsFile } from './models'
+
 /** 统一响应包络：所有 IPC handler 必须返回该结构 */
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
 
@@ -61,6 +63,14 @@ export interface KnownFolder {
   path: string
 }
 
+/** 新增常驻标签的返回 */
+export interface PinnedAddResult {
+  file: PinnedTabsFile
+  tab: PinnedTab
+  /** true 表示该路径已存在，未新增 */
+  duplicated: boolean
+}
+
 /** preload 暴露到 window.aura 的 API 形状 */
 export interface AuraApi {
   app: {
@@ -89,5 +99,14 @@ export interface AuraApi {
     read: (key: string) => Promise<IpcResult<unknown>>
     write: (key: string, value: unknown) => Promise<IpcResult<null>>
     getUserDataPath: () => Promise<IpcResult<string>>
+  }
+  pinned: {
+    list: () => Promise<IpcResult<PinnedTabsFile>>
+    add: (payload: { path: string; alias?: string; color?: string }) => Promise<IpcResult<PinnedAddResult>>
+    update: (payload: { id: string; alias?: string; color?: string }) => Promise<IpcResult<PinnedTabsFile>>
+    remove: (id: string) => Promise<IpcResult<PinnedTabsFile>>
+    reorder: (ids: string[]) => Promise<IpcResult<PinnedTabsFile>>
+    /** 返回 { [tabId]: 路径是否仍然有效 } */
+    validate: (ids: string[]) => Promise<IpcResult<Record<string, boolean>>>
   }
 }

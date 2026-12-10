@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v0.2.0 |
+| 文档版本 | v0.3.0 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -101,27 +101,32 @@ AuraExplorer/
 │  ├─ ipc-main/
 │  │  ├─ fs-handlers.ts
 │  │  ├─ store-handlers.ts
+│  │  ├─ pinned-handlers.ts   # 常驻标签 IPC
 │  │  └─ app-handlers.ts
 │  └─ services/
 │     ├─ fs-service.ts
 │     ├─ store-service.ts
+│     ├─ pinned-tabs-service.ts  # 原子写入 + 损坏降级
 │     └─ file-protocol.ts     # aura-file:// 缩略图协议
 ├─ src/
 │  ├─ main.tsx                # React 挂载
-│  ├─ App.tsx                 # 应用壳 + 快捷键编排
+│  ├─ App.tsx                 # 应用壳 + 快捷键编排 + 常驻标签交互
 │  ├─ index.css               # Tailwind 入口 + Fluent 基础样式
 │  ├─ types/
 │  │  ├─ ipc.ts               # IPC 请求/响应类型 + AuraApi
-│  │  ├─ models.ts            # 业务模型（PinnedTag/ViewMode/SortField/CollageOptions）
+│  │  ├─ models.ts            # 业务模型（PinnedTab/PIN_COLORS/ViewMode/SortField）
 │  │  └─ global.d.ts          # window.aura 类型声明
 │  ├─ lib/
 │  │  └─ format.ts            # 纯函数：大小/日期/类型/路径分割/父级/盘符
 │  ├─ hooks/
 │  │  ├─ useBrowser.ts        # 标签页 + 历史栈 + 排序 + 选择 + 加载目录
+│  │  ├─ usePinnedTabs.ts     # 常驻标签状态 + 乐观更新 + 失效校验
 │  │  └─ useFileActions.ts    # 剪贴板 + 增删改 + Toast
 │  ├─ components/
-│  │  ├─ TitleBar.tsx         # 标签页 + 窗口控制按钮
-│  │  ├─ NavigationBar.tsx    # 前进后退 + 可编辑面包屑 + 搜索
+│  │  ├─ TitleBar.tsx         # 常驻标签区 | 临时标签页 + 窗口控制
+│  │  ├─ PinnedTabBar.tsx     # 常驻标签渲染（色点/失效/拖拽）
+│  │  ├─ PinDialog.tsx        # 钉住/编辑浮窗（别名 + 6 色）
+│  │  ├─ NavigationBar.tsx    # 前进后退 + 可编辑面包屑 + 固定按钮 + 搜索
 │  │  ├─ Toolbar.tsx          # 快捷操作 + 排序菜单 + 视图切换
 │  │  ├─ Sidebar.tsx          # 常用位置 + 盘符容量条
 │  │  ├─ FileList.tsx         # 列表/大图标视图 + 多选 + 右键
@@ -134,7 +139,6 @@ AuraExplorer/
 │  │  ├─ FileGlyph.tsx        # 扩展名 → 图标与配色
 │  │  └─ Thumbnail.tsx        # aura-file 缩略图
 │  └─ features/
-│     ├─ pinned-tags/         # M3
 │     ├─ collage/             # M4
 │     └─ toolbox/             # M5
 ├─ scripts/
@@ -219,6 +223,39 @@ type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: s
 | `app:maximizeToggle` | — | `IpcResult<boolean>` | 最大化/还原切换 |
 | `app:close` | — | `IpcResult<null>` | 关闭窗口 |
 
+### 4.4 常驻标签域 `pinned:*`（M3 新增）
+
+存储路径：`<userData>/pinned-tabs.json`（独立于 `data/` 目录，便于用户定位）
+
+| 通道 | 入参 | 出参 | 说明 |
+| --- | --- | --- | --- |
+| `pinned:list` | — | `IpcResult<PinnedTabsFile>` | 读取全部标签（自动去重、重排 order） |
+| `pinned:add` | `{ path, alias?, color? }` | `IpcResult<PinnedAddResult>` | 新增；校验路径存在且为目录；重复时返回 `duplicated: true` |
+| `pinned:update` | `{ id, alias?, color? }` | `IpcResult<PinnedTabsFile>` | 更新别名 / 颜色 |
+| `pinned:remove` | `id: string` | `IpcResult<PinnedTabsFile>` | 移除记录（**不动磁盘文件夹**） |
+| `pinned:reorder` | `ids: string[]` | `IpcResult<PinnedTabsFile>` | 按 id 顺序重排；未列出的追加末尾（防误删） |
+| `pinned:validate` | `ids: string[]` | `IpcResult<Record<string, boolean>>` | 批量校验路径有效性 |
+
+**写入闭环设计**
+
+所有写操作都在主进程完成「`readPinnedTabs()` → 修改数组 → `writePinnedTabs()` 原子写回」的完整流程，
+渲染进程只传「增量意图」（新增哪个路径、把哪个 id 移到哪），不传完整数组。
+这样避免并发写时用旧数据覆盖新数据。
+
+**可靠性四层防护**
+
+| 层 | 机制 | 触发场景 |
+| --- | --- | --- |
+| 1. 原子写入 | 先写 `<file>.tmp` 再 `fs.renameSync` 覆盖 | 断电、进程被杀 |
+| 2. 结构校验 | `sanitizeTab` 逐条校验必需字段，非法条目丢弃 | 用户手工改坏、旧版本字段变更 |
+| 3. 损坏降级 | JSON 非法 → 备份为 `pinned-tabs.bak` → 返回空列表 | 文件截断、编码错误 |
+| 4. 运行时兜底 | 启动静默 `pinned:validate` + 点击前再校验一次 | U 盘拔出、文件夹被删/移动 |
+
+**路径唯一性**：`normPath()` 统一分隔符 + 去末尾分隔符 + 转小写，符合 Windows 大小写不敏感语义。
+
+**色板**：`PIN_COLORS` 定义 6 种 Win11 柔和色（蓝/紫/青/绿/橙/粉），存储只存 `key` 不存色值，
+未来调整配色无需迁移历史数据。
+
 ---
 
 ## 5. 数据结构
@@ -237,22 +274,22 @@ interface FileEntry {
 }
 ```
 
-### 5.2 常驻标签 `PinnedTag`
+### 5.2 常驻标签 `PinnedTab`
 
-存储路径：`<userData>/data/tags.json`
+存储路径：`<userData>/pinned-tabs.json`
 
 ```json
 {
   "version": 1,
-  "updatedAt": "2026-12-10T09:59:06.000Z",
-  "tags": [
+  "updatedAt": "2026-12-10T12:09:52.971Z",
+  "tabs": [
     {
-      "id": "tag_1733828346000_a1b2c",
-      "path": "D:\\项目\\素材",
-      "alias": "客户素材",
+      "id": "pin_1796904583904_x8wxot",
+      "path": "H:\\桌面",
+      "alias": "我的桌面",
+      "color": "teal",
       "order": 0,
-      "icon": "folder",
-      "createdAt": "2026-12-10T09:30:00.000Z"
+      "createdAt": "2026-12-10T12:09:43.904Z"
     }
   ]
 }
@@ -261,17 +298,19 @@ interface FileEntry {
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `version` | number | 数据结构版本，用于未来迁移 |
-| `tags[].id` | string | 唯一 ID，`tag_<时间戳>_<随机>`，不可变 |
-| `tags[].path` | string | 文件夹绝对路径，唯一键（同路径不可重复添加） |
-| `tags[].alias` | string | 用户自定义别名，1~32 字符 |
-| `tags[].order` | number | 排序权重，升序；拖拽后重排为 0..n-1 |
-| `tags[].icon` | string | 图标标识，MVP 固定 `folder` |
-| `tags[].createdAt` | string | ISO 时间串 |
+| `tabs[].id` | string | 唯一 ID，`pin_<时间戳>_<随机6位>`，不可变 |
+| `tabs[].path` | string | 文件夹绝对路径；唯一键，比较时经 `normPath` 归一 |
+| `tabs[].alias` | string | 用户自定义别名，1~32 字符，默认取文件夹名 |
+| `tabs[].color` | string | 色点 key，取 `PIN_COLORS` 的 `key`（blue/purple/teal/green/orange/pink） |
+| `tabs[].order` | number | 排序权重，升序 0..n-1；写入时统一重排 |
+| `tabs[].createdAt` | string | ISO 时间串 |
 
 **容错策略**
 
-- 读取失败或 JSON 非法 → 备份为 `tags.corrupted.<ts>.json`，返回空标签列表，不崩溃。
-- 写入使用"写临时文件 → `fs.rename`"原子替换，避免断电产生半截文件。
+- 读取失败或 JSON 非法 → 备份为 `pinned-tabs.bak`（同名已存在则追加时间戳），返回空列表，不崩溃。
+- 逐条 `sanitizeTab` 校验：`path` 为空的条目直接丢弃；`alias` 超长截断；`order` 非数字按数组下标补。
+- 重复路径自动去重，保留 `order` 最小的一条。
+- 写入使用「写 `.tmp` → `fs.renameSync`」原子替换，避免断电产生半截文件。
 
 ### 5.3 工具箱注册项 `ToolDef`
 

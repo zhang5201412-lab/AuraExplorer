@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, ChevronUp, RefreshCw, Search, X, ChevronDown } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronUp, RefreshCw, Search, X, ChevronDown, Pin } from 'lucide-react'
 import { splitPath } from '../lib/format'
 
 interface Props {
@@ -14,6 +14,11 @@ interface Props {
   onRefresh: () => void
   onNavigate: (path: string) => void
   onSearch: (v: string) => void
+  /** 当前目录是否已固定为常驻标签 */
+  isPinned: boolean
+  /** 当前目录是否可固定（「此电脑」虚拟视图不可固定） */
+  canPin: boolean
+  onPinClick: () => void
 }
 
 /** 导航栏：前进/后退/上级/刷新 + 可编辑面包屑 + 实时搜索 */
@@ -29,6 +34,9 @@ export function NavigationBar({
   onRefresh,
   onNavigate,
   onSearch,
+  isPinned,
+  canPin,
+  onPinClick,
 }: Props) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(path)
@@ -139,6 +147,37 @@ export function NavigationBar({
           </div>
         )}
       </div>
+
+      {/* 钉为常驻标签按钮：已固定时高亮 */}
+      <button
+        type="button"
+        onClick={onPinClick}
+        disabled={!canPin}
+        aria-label={isPinned ? '已固定为常驻标签' : '钉为常驻标签'}
+        aria-pressed={isPinned}
+        title={
+          !canPin
+            ? '请先打开一个文件夹'
+            : isPinned
+              ? '该文件夹已固定 · 点击编辑标签'
+              : '钉为常驻标签'
+        }
+        className={[
+          'flex h-8 shrink-0 items-center gap-1 rounded-fluent border px-2 text-[12px] fluent-transition',
+          !canPin
+            ? 'cursor-default border-aura-border bg-white text-aura-text-3/40'
+            : isPinned
+              ? 'border-aura-accent/40 bg-aura-active font-medium text-aura-accent'
+              : 'border-aura-border bg-white text-aura-text-2 hover:border-aura-accent/40 hover:bg-aura-active hover:text-aura-accent',
+        ].join(' ')}
+      >
+        {isPinned ? (
+          <Pin size={13} strokeWidth={2.2} className="fill-aura-accent" />
+        ) : (
+          <Pin size={13} strokeWidth={2.2} />
+        )}
+        <span>{isPinned ? '已固定' : '固定'}</span>
+      </button>
 
       {/* 搜索框 */}
       <div className="flex h-8 w-[190px] shrink-0 items-center gap-1.5 rounded-fluent border border-aura-border bg-white px-2 fluent-transition focus-within:border-aura-accent focus-within:ring-2 focus-within:ring-aura-accent/20">
