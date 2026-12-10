@@ -16,3 +16,4 @@ Thumbs.db
 .tmp-*
 *.tmp
 .workbuddy/docs-preview.png
+.workbuddy/memory/
