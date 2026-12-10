@@ -1,0 +1,323 @@
+# ARCHITECTURE.md — AuraExplorer 技术架构说明
+
+| 项目 | 内容 |
+| --- | --- |
+| 文档版本 | v0.1.0 |
+| 最后更新 | 2026-12-10 |
+| 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
+
+---
+
+## 1. 技术选型与理由
+
+| 层 | 选型 | 版本 | 选型理由 |
+| --- | --- | --- | --- |
+| 桌面容器 | Electron | ^33 | 成熟的跨平台桌面方案；Windows x64 提供预编译二进制，**无需本地 C++ 编译**；Chromium 内核自带完整 Canvas / File API 能力 |
+| UI 框架 | React | ^18 | 组件化、生态成熟；并发特性适配大列表渲染 |
+| 语言 | TypeScript | ^5.6 | 严格类型约束，降低 IPC 接口错配风险 |
+| 构建 | Vite | ^5.4 | 秒级 HMR；`base: './'` 适配 Electron `file://` 加载 |
+| 样式 | Tailwind CSS | ^3.4 | 原子类 + 语义 token，快速还原 Fluent Design；无运行时开销 |
+| 图标 | lucide-react | ^0.46 | 纯 SVG 组件，**零原生依赖**，风格与 Fluent 接近 |
+| 主进程构建 | esbuild | ^0.24 | 极快，直接把 `electron/*.ts` 编译为 CommonJS，避免 tsc 多配置复杂度 |
+| 打包 | electron-builder | ^25 | Windows NSIS 安装包，配置成熟 |
+
+### 1.1 为什么不用原生图像库
+
+- `sharp` / `node-canvas` / `canvas` 均需 node-gyp 或预编译二进制匹配 Electron ABI，在 Windows 上极易出现 `NODE_MODULE_VERSION` 不匹配、缺少 MSVC 构建工具等编译错误。
+- 本项目的拼图需求（网格裁切、文字绘制、PNG 导出）**HTML5 Canvas 2D API 完全覆盖**，且运行在渲染进程，零安装成本、零编译风险。
+- 结论：**拼图引擎 100% 使用渲染进程 Canvas，禁止引入任何原生图像依赖。**
+
+### 1.2 为什么不用 SQLite
+
+- MVP 数据量极小（标签几十条），JSON 文件足够。
+- `better-sqlite3` 属原生编译依赖，触碰技术红线。
+- JSON 便于用户手动排查与迁移。
+
+---
+
+## 2. 进程架构
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     Main Process (Node.js)                  │
+│  electron/main.ts                                           │
+│   ├─ BrowserWindow 创建（Win11 无边框/圆角/标题栏定制）      │
+│   ├─ IPC Handler 注册（ipc-main/*）                          │
+│   ├─ 文件系统服务 fs-service.ts（读目录/删除到回收站/打开）  │
+│   └─ 存储服务 store-service.ts（读写 userData JSON）         │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ ipcMain.handle / ipcRenderer.invoke
+┌──────────────────────────┴──────────────────────────────────┐
+│                  Preload (contextBridge)                    │
+│  electron/preload.ts                                        │
+│   └─ window.aura = { fs: {...}, store: {...}, app: {...} }   │
+│      白名单暴露，contextIsolation=true, nodeIntegration=false │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ window.aura.*
+┌──────────────────────────┴──────────────────────────────────┐
+│                  Renderer (React + Vite)                    │
+│  src/                                                       │
+│   ├─ App.tsx / 布局壳                                       │
+│   ├─ features/file-browser  文件浏览                        │
+│   ├─ features/pinned-tags   常驻标签                        │
+│   ├─ features/collage       Canvas 拼图引擎                 │
+│   └─ features/toolbox       工具注册表                      │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**安全边界**
+
+- 渲染进程无 Node 能力，只能调用 `window.aura` 白名单方法。
+- 主进程对所有路径参数做 `fs.existsSync` / `stat` 校验后才执行操作。
+- 禁止 `nodeIntegration: true`、禁止 `enableRemoteModule`、禁止 `webSecurity: false`。
+
+---
+
+## 3. 目录结构
+
+```
+AuraExplorer/
+├─ AGENTS.md                  # AI 研发行为规范
+├─ PRD.md                     # 产品需求文档
+├─ ARCHITECTURE.md            # 本文件
+├─ TASKS.md                   # 任务清单与进度
+├─ BUGS.md                    # 缺陷追踪
+├─ CHANGELOG.md               # 变更日志
+├─ README.md                  # 项目说明
+├─ package.json
+├─ tsconfig.json              # 渲染进程 TS 配置
+├─ tsconfig.electron.json     # 主进程 TS 配置
+├─ vite.config.ts
+├─ tailwind.config.js
+├─ postcss.config.js
+├─ index.html
+├─ scripts/
+│  ├─ dev.mjs                 # 开发模式编排（vite + esbuild watch + electron）
+│  └─ build-electron.mjs      # 主进程/preload 构建脚本
+├─ electron/
+│  ├─ main.ts                 # 主进程入口
+│  ├─ preload.ts              # contextBridge 白名单
+│  ├─ ipc-channels.ts         # IPC 通道常量（唯一来源）
+│  ├─ ipc-main/
+│  │  ├─ fs-handlers.ts
+│  │  ├─ store-handlers.ts
+│  │  └─ app-handlers.ts
+│  └─ services/
+│     ├─ fs-service.ts
+│     └─ store-service.ts
+├─ src/
+│  ├─ main.tsx                # React 挂载
+│  ├─ App.tsx                 # 应用壳
+│  ├─ index.css               # Tailwind 入口 + Fluent 基础样式
+│  ├─ types/
+│  │  ├─ ipc.ts               # IPC 请求/响应类型
+│  │  └─ models.ts            # 业务模型（FileEntry / PinnedTag / ToolDef）
+│  ├─ components/
+│  │  ├─ TitleBar.tsx         # 顶部标签栏（MVP 为占位）
+│  │  ├─ Sidebar.tsx          # 左侧栏
+│  │  └─ ui/                  # 通用原子组件
+│  ├─ features/
+│  │  ├─ file-browser/
+│  │  ├─ pinned-tags/
+│  │  ├─ collage/
+│  │  └─ toolbox/
+│  ├─ hooks/
+│  └─ lib/
+└─ dist/ dist-electron/ release/   # 构建产物（git 忽略）
+```
+
+---
+
+## 4. IPC 接口设计
+
+通道名统一在 `electron/ipc-channels.ts` 定义，命名规范 `<域>:<动作>`。
+
+### 4.1 文件系统域 `fs:*`
+
+| 通道 | 入参 | 出参 | 说明 |
+| --- | --- | --- | --- |
+| `fs:listDrives` | — | `DriveInfo[]` | 列出可用盘符 |
+| `fs:readDir` | `{ path: string }` | `{ entries: FileEntry[] }` | 读取目录条目 |
+| `fs:getPathInfo` | `{ path: string }` | `PathInfo` | 路径是否存在/是否目录 |
+| `fs:openPath` | `{ path: string }` | `{ ok: boolean }` | 用系统默认程序打开 |
+| `fs:showInExplorer` | `{ path: string }` | `{ ok: boolean }` | 在系统资源管理器中定位 |
+| `fs:createFolder` | `{ parent: string, name: string }` | `{ ok, path }` | 新建文件夹 |
+| `fs:createFile` | `{ parent: string, name: string, content?: string }` | `{ ok, path }` | 新建文本文件 |
+| `fs:rename` | `{ path: string, newName: string }` | `{ ok, path }` | 重命名 |
+| `fs:copy` | `{ sources: string[], targetDir: string }` | `{ ok, results }` | 复制 |
+| `fs:move` | `{ sources: string[], targetDir: string }` | `{ ok, results }` | 移动/剪切粘贴 |
+| `fs:trash` | `{ paths: string[] }` | `{ ok, failed }` | **移至系统回收站** |
+| `fs:saveImage` | `{ defaultName: string, dataUrl: string }` | `{ ok, path? }` | 保存拼图 PNG（弹系统保存框） |
+
+**统一响应包络**
+
+```ts
+type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
+```
+
+所有 handler 必须 try/catch，禁止把异常直接抛到渲染进程（会导致 `Error invoking remote method` 噪音）。
+
+### 4.2 存储域 `store:*`
+
+| 通道 | 入参 | 出参 | 说明 |
+| --- | --- | --- | --- |
+| `store:read` | `{ key: string }` | `IpcResult<unknown>` | 读取 `userData/data/<key>.json` |
+| `store:write` | `{ key: string, value: unknown }` | `IpcResult<{ ok: true }>` | 原子写入（临时文件 + rename） |
+| `store:getUserDataPath` | — | `IpcResult<string>` | 返回 userData 目录，便于"打开数据目录" |
+
+**key 白名单**：`tags`、`settings`、`toolbox`。非法 key 直接拒绝，防止路径穿越。
+
+### 4.3 应用域 `app:*`
+
+| 通道 | 入参 | 出参 | 说明 |
+| --- | --- | --- | --- |
+| `app:getInfo` | — | `IpcResult<AppInfo>` | 版本、平台、userData 路径 |
+| `app:minimize` | — | `IpcResult<null>` | 窗口最小化（自绘标题栏用） |
+| `app:maximizeToggle` | — | `IpcResult<boolean>` | 最大化/还原切换 |
+| `app:close` | — | `IpcResult<null>` | 关闭窗口 |
+
+---
+
+## 5. 数据结构
+
+### 5.1 文件条目 `FileEntry`
+
+```ts
+interface FileEntry {
+  name: string          // 文件名（含扩展名）
+  path: string          // 绝对路径（Windows 反斜杠）
+  isDirectory: boolean
+  size: number          // 字节；目录为 0
+  modifiedAt: number    // 毫秒时间戳
+  ext: string           // 小写扩展名，不含点；目录为空串
+  isHidden: boolean     // 是否隐藏/系统文件
+}
+```
+
+### 5.2 常驻标签 `PinnedTag`
+
+存储路径：`<userData>/data/tags.json`
+
+```json
+{
+  "version": 1,
+  "updatedAt": "2026-12-10T09:59:06.000Z",
+  "tags": [
+    {
+      "id": "tag_1733828346000_a1b2c",
+      "path": "D:\\项目\\素材",
+      "alias": "客户素材",
+      "order": 0,
+      "icon": "folder",
+      "createdAt": "2026-12-10T09:30:00.000Z"
+    }
+  ]
+}
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `version` | number | 数据结构版本，用于未来迁移 |
+| `tags[].id` | string | 唯一 ID，`tag_<时间戳>_<随机>`，不可变 |
+| `tags[].path` | string | 文件夹绝对路径，唯一键（同路径不可重复添加） |
+| `tags[].alias` | string | 用户自定义别名，1~32 字符 |
+| `tags[].order` | number | 排序权重，升序；拖拽后重排为 0..n-1 |
+| `tags[].icon` | string | 图标标识，MVP 固定 `folder` |
+| `tags[].createdAt` | string | ISO 时间串 |
+
+**容错策略**
+
+- 读取失败或 JSON 非法 → 备份为 `tags.corrupted.<ts>.json`，返回空标签列表，不崩溃。
+- 写入使用"写临时文件 → `fs.rename`"原子替换，避免断电产生半截文件。
+
+### 5.3 工具箱注册项 `ToolDef`
+
+```ts
+interface ToolDef {
+  id: string
+  name: string
+  description: string
+  icon: LucideIcon        // 渲染进程内使用
+  enabled: boolean
+  component: React.ComponentType
+}
+```
+
+开关状态存储于 `<userData>/data/toolbox.json`：
+
+```json
+{ "version": 1, "disabled": ["collage"] }
+```
+
+### 5.4 拼图配置 `CollageOptions`
+
+```ts
+interface CollageOptions {
+  columns: number        // 1~10
+  cellSize: number       // 160~640，单元格边长
+  showFileName: boolean
+  backgroundColor: string
+  gap: number            // 单元格间距，默认 8
+}
+```
+
+---
+
+## 6. 关键实现要点
+
+### 6.1 窗口外观（Win11 Fluent）
+
+- `frame: false` + 自绘标题栏，`backgroundColor: '#f3f3f3'`。
+- `titleBarStyle: 'hidden'` 与 `titleBarOverlay` 组合可保留系统控制按钮（M2 实装）。
+- 圆角：Windows 11 由 DWM 自动处理（`roundedCorners` 默认开启）。
+- 字体：`Segoe UI Variable Display`，回退 `Segoe UI` / `Microsoft YaHei UI`。
+
+### 6.2 大目录性能
+
+- M2 引入虚拟滚动（自研 `useVirtualList`，不引入额外库）。
+- 目录读取在主进程异步完成，渲染进程只处理已排序数组切片。
+
+### 6.3 拼图引擎（Canvas）
+
+1. 计算行数 `rows = ceil(n / columns)`。
+2. 画布尺寸：`W = columns*cell + (columns+1)*gap`，`H = rows*(cell + labelH) + (rows+1)*gap`。
+3. 逐格 `drawImage` 使用 cover 裁切算法（按比例取中心区域）。
+4. `devicePixelRatio` 缩放保证导出清晰度（导出时使用 1x 逻辑尺寸，避免超大内存）。
+5. 导出：`canvas.toDataURL('image/png')` → IPC `fs:saveImage` → 主进程写文件。
+
+### 6.4 开发模式编排
+
+`scripts/dev.mjs` 流程：
+
+1. `esbuild` 以 watch 模式编译 `electron/main.ts` + `electron/preload.ts` → `dist-electron/`。
+2. 启动 `vite` dev server（端口 5273，`strictPort`）。
+3. 等待端口就绪 → 启动 `electron .`，注入 `AURA_DEV_SERVER_URL`。
+4. 主进程检测到该环境变量时 `loadURL`，否则 `loadFile('dist/index.html')`。
+5. 退出时清理子进程。
+
+---
+
+## 7. 构建与产物
+
+| 命令 | 产物 | 说明 |
+| --- | --- | --- |
+| `npm run dev` | — | 开发模式（HMR） |
+| `npm run build` | `dist/` + `dist-electron/` | 生产构建 |
+| `npm run pack` | `release/win-unpacked/` | 免安装目录 |
+| `npm run dist` | `release/AuraExplorer Setup x.y.z.exe` | NSIS 安装包 |
+
+---
+
+## 8. 风险与对策
+
+| 风险 | 影响 | 对策 |
+| --- | --- | --- |
+| Electron 下载慢/失败 | 无法启动 | 使用 `ELECTRON_MIRROR` 指向国内镜像 |
+| 无边框窗口拖拽区失效 | 无法移动窗口 | 标题栏区域加 `-webkit-app-region: drag`，按钮区 `no-drag` |
+| 超长路径读写失败 | 深层目录不可用 | 主进程统一加 `\\?\` 前缀兜底（M2 实装） |
+| 大图拼图内存溢出 | 崩溃 | 限制单元格 ≤ 640、图片数 > 200 时提示分批 |
+| 回收站 API 在部分盘符不可用 | 删除失败 | 捕获异常并提示，不降级为永久删除 |
+
+---
+
+_文档结束_

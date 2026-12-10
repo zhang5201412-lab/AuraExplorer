@@ -1,0 +1,75 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Win11 Fluent 基础重置与字体 */
+:root {
+  --aura-font: 'Segoe UI Variable Display', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+  color-scheme: light;
+}
+
+* {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--aura-font);
+  font-size: 13px;
+  color: #1a1a1a;
+  background-color: #f3f3f3;
+  user-select: none;
+}
+
+/* 允许文本输入区域正常选择 */
+input,
+textarea {
+  user-select: text;
+}
+
+/* Fluent 风格滚动条 */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: rgba(0, 0, 0, 0.22);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(0, 0, 0, 0.38);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+/* 窗口拖拽区（自绘标题栏用） */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@layer utilities {
+  .focus-ring {
+    @apply outline-none ring-2 ring-aura-accent/40 ring-offset-1;
+  }
+  .fluent-transition {
+    transition-property: background-color, border-color, color, box-shadow, transform;
+    transition-duration: 120ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}

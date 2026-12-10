@@ -1,0 +1,84 @@
+/** 主进程与渲染进程共享的 IPC 类型定义。禁止在渲染进程直接 import Node 模块。 */
+
+/** 统一响应包络：所有 IPC handler 必须返回该结构 */
+export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
+
+export interface DriveInfo {
+  /** 盘符，如 "C:" */
+  letter: string
+  /** 展示名，如 "本地磁盘 (C:)" */
+  label: string
+  /** 卷总容量（字节），未知为 0 */
+  totalSize: number
+  /** 可用容量（字节），未知为 0 */
+  freeSize: number
+}
+
+export interface FileEntry {
+  name: string
+  /** 绝对路径，Windows 反斜杠 */
+  path: string
+  isDirectory: boolean
+  /** 字节；目录为 0 */
+  size: number
+  /** 毫秒时间戳 */
+  modifiedAt: number
+  /** 小写扩展名，不含点；目录为空串 */
+  ext: string
+  isHidden: boolean
+}
+
+export interface PathInfo {
+  exists: boolean
+  isDirectory: boolean
+  isFile: boolean
+  /** 规范化后的绝对路径 */
+  resolved: string
+}
+
+export interface AppInfo {
+  version: string
+  name: string
+  platform: string
+  electron: string
+  chrome: string
+  node: string
+  userDataPath: string
+}
+
+export interface OperationResult {
+  ok: boolean
+  /** 冲突重命名后的最终路径（如 "a (1).txt"） */
+  path?: string
+  /** 失败项 */
+  failed?: { path: string; reason: string }[]
+}
+
+/** preload 暴露到 window.aura 的 API 形状 */
+export interface AuraApi {
+  app: {
+    getInfo: () => Promise<IpcResult<AppInfo>>
+    minimize: () => Promise<IpcResult<null>>
+    maximizeToggle: () => Promise<IpcResult<boolean>>
+    close: () => Promise<IpcResult<null>>
+  }
+  fs: {
+    listDrives: () => Promise<IpcResult<DriveInfo[]>>
+    readDir: (path: string) => Promise<IpcResult<FileEntry[]>>
+    getPathInfo: (path: string) => Promise<IpcResult<PathInfo>>
+    openPath: (path: string) => Promise<IpcResult<null>>
+    showInExplorer: (path: string) => Promise<IpcResult<null>>
+    createFolder: (parent: string, name: string) => Promise<IpcResult<OperationResult>>
+    createFile: (parent: string, name: string, content?: string) => Promise<IpcResult<OperationResult>>
+    rename: (path: string, newName: string) => Promise<IpcResult<OperationResult>>
+    copy: (sources: string[], targetDir: string) => Promise<IpcResult<OperationResult>>
+    move: (sources: string[], targetDir: string) => Promise<IpcResult<OperationResult>>
+    trash: (paths: string[]) => Promise<IpcResult<OperationResult>>
+    saveImage: (defaultName: string, dataUrl: string) => Promise<IpcResult<OperationResult>>
+  }
+  store: {
+    read: (key: string) => Promise<IpcResult<unknown>>
+    write: (key: string, value: unknown) => Promise<IpcResult<null>>
+    getUserDataPath: () => Promise<IpcResult<string>>
+  }
+}

@@ -1,0 +1,39 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { IPC } from './ipc-channels'
+import type { AuraApi } from '../src/types/ipc'
+
+/**
+ * 通过 contextBridge 白名单暴露主进程能力。
+ * 渲染进程无法访问 Node，只能调用此处定义的方法。
+ */
+const api: AuraApi = {
+  app: {
+    getInfo: () => ipcRenderer.invoke(IPC.app.getInfo),
+    minimize: () => ipcRenderer.invoke(IPC.app.minimize),
+    maximizeToggle: () => ipcRenderer.invoke(IPC.app.maximizeToggle),
+    close: () => ipcRenderer.invoke(IPC.app.close),
+  },
+  fs: {
+    listDrives: () => ipcRenderer.invoke(IPC.fs.listDrives),
+    readDir: (path) => ipcRenderer.invoke(IPC.fs.readDir, path),
+    getPathInfo: (path) => ipcRenderer.invoke(IPC.fs.getPathInfo, path),
+    openPath: (path) => ipcRenderer.invoke(IPC.fs.openPath, path),
+    showInExplorer: (path) => ipcRenderer.invoke(IPC.fs.showInExplorer, path),
+    createFolder: (parent, name) => ipcRenderer.invoke(IPC.fs.createFolder, parent, name),
+    createFile: (parent, name, content) =>
+      ipcRenderer.invoke(IPC.fs.createFile, parent, name, content),
+    rename: (path, newName) => ipcRenderer.invoke(IPC.fs.rename, path, newName),
+    copy: (sources, targetDir) => ipcRenderer.invoke(IPC.fs.copy, sources, targetDir),
+    move: (sources, targetDir) => ipcRenderer.invoke(IPC.fs.move, sources, targetDir),
+    trash: (paths) => ipcRenderer.invoke(IPC.fs.trash, paths),
+    saveImage: (defaultName, dataUrl) =>
+      ipcRenderer.invoke(IPC.fs.saveImage, defaultName, dataUrl),
+  },
+  store: {
+    read: (key) => ipcRenderer.invoke(IPC.store.read, key),
+    write: (key, value) => ipcRenderer.invoke(IPC.store.write, key, value),
+    getUserDataPath: () => ipcRenderer.invoke(IPC.store.getUserDataPath),
+  },
+}
+
+contextBridge.exposeInMainWorld('aura', api)
