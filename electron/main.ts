@@ -3,10 +3,14 @@ import path from 'node:path'
 import { registerAppHandlers } from './ipc-main/app-handlers'
 import { registerFsHandlers } from './ipc-main/fs-handlers'
 import { registerStoreHandlers } from './ipc-main/store-handlers'
+import { registerFileSchemePrivileged, registerFileProtocol } from './services/file-protocol'
 
 /** 开发模式下由 scripts/dev.mjs 注入 Vite dev server 地址 */
 const DEV_SERVER_URL = process.env.AURA_DEV_SERVER_URL
 const isDev = !!DEV_SERVER_URL
+
+// 自定义图片协议必须早于 app ready 注册为特权 scheme
+registerFileSchemePrivileged()
 
 /**
  * GPU 兜底策略
@@ -40,15 +44,21 @@ let mainWindow: BrowserWindow | null = null
 
 function createMainWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1100,
-    height: 720,
-    minWidth: 900,
-    minHeight: 600,
+    width: 1180,
+    height: 760,
+    minWidth: 960,
+    minHeight: 620,
     show: false,
     // Win11 Fluent 浅色底，避免加载瞬间白屏闪烁
     backgroundColor: '#f3f3f3',
-    // 自绘标题栏：M1 保留系统边框便于拖拽调试，M2 切换 frame:false
-    frame: true,
+    // M2：无边框自绘标题栏，圆角由 Windows 11 DWM 自动处理
+    frame: false,
+    // Win11 原生窗口控制按钮叠加在自绘标题栏右侧
+    titleBarStyle: 'hidden',
+    titleBarOverlay: false,
+    // 保留系统阴影与圆角
+    roundedCorners: true,
+    hasShadow: true,
     title: 'AuraExplorer',
     autoHideMenuBar: true,
     webPreferences: {
@@ -85,12 +95,33 @@ function createMainWindow(): void {
   })
 
   // 开发自检钩子：AURA_CAPTURE=<output.png> 时在页面就绪后截图并退出。
+  // AURA_CAPTURE_DELAY 可延长等待（毫秒），用于等待异步目录读取完成。
+  // AURA_CAPTURE_SCRIPT=<file.js> 可先注入一段脚本做交互验证（如切视图/多选）。
   // 仅用于自动化验证「窗口能否正常弹出且渲染无报错」，生产运行不受影响。
   const capturePath = process.env.AURA_CAPTURE
   if (capturePath) {
+    // AURA_DIAG=1 时把渲染进程 console 报错与失败请求打到主进程 stdout，
+    // 便于定位"页面能显示但资源加载失败"这类静默问题。
+    if (process.env.AURA_DIAG === '1') {
+      mainWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+        if (level >= 2) console.log(`[diag:console:${level}] ${message} @${sourceId}:${line}`)
+      })
+      mainWindow.webContents.session.webRequest.onErrorOccurred({ urls: ['*://*/*'] }, (details) => {
+        console.log(`[diag:req-fail] ${details.error} ${details.url.slice(0, 140)}`)
+      })
+    }
+
     mainWindow.webContents.once('did-finish-load', () => {
+      const delay = Number(process.env.AURA_CAPTURE_DELAY ?? '2500')
       setTimeout(async () => {
         try {
+          const scriptPath = process.env.AURA_CAPTURE_SCRIPT
+          if (scriptPath) {
+            const { readFileSync } = await import('node:fs')
+            const code = readFileSync(scriptPath, 'utf8')
+            const probe = await mainWindow!.webContents.executeJavaScript(code)
+            console.log(`[capture] 脚本探测结果：${JSON.stringify(probe)}`)
+          }
           const img = await mainWindow!.webContents.capturePage()
           const { writeFileSync } = await import('node:fs')
           writeFileSync(capturePath, img.toPNG())
@@ -99,7 +130,7 @@ function createMainWindow(): void {
           console.error('[capture] 截图失败：', err)
         }
         app.exit(0)
-      }, 2500)
+      }, Number.isFinite(delay) ? delay : 2500)
     })
   }
 }
@@ -117,6 +148,7 @@ if (!gotLock) {
   })
 
   void app.whenReady().then(() => {
+    registerFileProtocol()
     registerAppHandlers(app.getVersion())
     registerFsHandlers()
     registerStoreHandlers()

@@ -54,6 +54,13 @@ export interface OperationResult {
   failed?: { path: string; reason: string }[]
 }
 
+/** 常用位置（桌面/下载/文档/图片） */
+export interface KnownFolder {
+  key: string
+  label: string
+  path: string
+}
+
 /** preload 暴露到 window.aura 的 API 形状 */
 export interface AuraApi {
   app: {
@@ -64,6 +71,7 @@ export interface AuraApi {
   }
   fs: {
     listDrives: () => Promise<IpcResult<DriveInfo[]>>
+    listKnownFolders: () => Promise<IpcResult<KnownFolder[]>>
     readDir: (path: string) => Promise<IpcResult<FileEntry[]>>
     getPathInfo: (path: string) => Promise<IpcResult<PathInfo>>
     openPath: (path: string) => Promise<IpcResult<null>>
@@ -75,6 +83,7 @@ export interface AuraApi {
     move: (sources: string[], targetDir: string) => Promise<IpcResult<OperationResult>>
     trash: (paths: string[]) => Promise<IpcResult<OperationResult>>
     saveImage: (defaultName: string, dataUrl: string) => Promise<IpcResult<OperationResult>>
+    thumbUrl: (path: string, size?: number) => Promise<IpcResult<string>>
   }
   store: {
     read: (key: string) => Promise<IpcResult<unknown>>

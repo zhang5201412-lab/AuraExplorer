@@ -1,0 +1,240 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  FolderPlus,
+  Pencil,
+  Copy,
+  Scissors,
+  ClipboardPaste,
+  Trash2,
+  ArrowDownUp,
+  List,
+  LayoutGrid,
+  Check,
+} from 'lucide-react'
+import type { SortField, SortDirection, ViewMode } from '../types/models'
+
+interface Props {
+  sortField: SortField
+  sortDirection: SortDirection
+  viewMode: ViewMode
+  /** 无选中项时禁用重命名/复制/剪切/删除 */
+  hasSelection: boolean
+  canPaste: boolean
+  canCreate: boolean
+  onNewFolder: () => void
+  onRename: () => void
+  onCopy: () => void
+  onCut: () => void
+  onPaste: () => void
+  onDelete: () => void
+  onSort: (field: SortField) => void
+  onViewMode: (v: ViewMode) => void
+}
+
+const SORT_LABELS: { field: SortField; label: string }[] = [
+  { field: 'name', label: '名称' },
+  { field: 'modifiedAt', label: '修改日期' },
+  { field: 'type', label: '类型' },
+  { field: 'size', label: '大小' },
+]
+
+/** 快捷操作工具栏 */
+export function Toolbar({
+  sortField,
+  sortDirection,
+  viewMode,
+  hasSelection,
+  canPaste,
+  canCreate,
+  onNewFolder,
+  onRename,
+  onCopy,
+  onCut,
+  onPaste,
+  onDelete,
+  onSort,
+  onViewMode,
+}: Props) {
+  return (
+    <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-aura-border bg-aura-surface px-2">
+      <ToolButton label="新建文件夹 (Ctrl+Shift+N)" disabled={!canCreate} onClick={onNewFolder}>
+        <FolderPlus size={16} />
+      </ToolButton>
+
+      <Divider />
+
+      <ToolButton label="重命名 (F2)" disabled={!hasSelection} onClick={onRename}>
+        <Pencil size={15} />
+      </ToolButton>
+      <ToolButton label="复制 (Ctrl+C)" disabled={!hasSelection} onClick={onCopy}>
+        <Copy size={15} />
+      </ToolButton>
+      <ToolButton label="剪切 (Ctrl+X)" disabled={!hasSelection} onClick={onCut}>
+        <Scissors size={15} />
+      </ToolButton>
+      <ToolButton label="粘贴 (Ctrl+V)" disabled={!canPaste} onClick={onPaste}>
+        <ClipboardPaste size={15} />
+      </ToolButton>
+      <ToolButton label="删除 (Delete) · 移至回收站" disabled={!hasSelection} onClick={onDelete} danger>
+        <Trash2 size={15} />
+      </ToolButton>
+
+      <div className="flex-1" />
+
+      <SortMenu field={sortField} direction={sortDirection} onSort={onSort} />
+
+      <Divider />
+
+      <div className="flex items-center rounded-fluent border border-aura-border bg-white p-0.5">
+        <ViewToggle
+          active={viewMode === 'list'}
+          label="详细信息列表视图"
+          onClick={() => onViewMode('list')}
+        >
+          <List size={14} />
+        </ViewToggle>
+        <ViewToggle
+          active={viewMode === 'grid'}
+          label="大图标视图"
+          onClick={() => onViewMode('grid')}
+        >
+          <LayoutGrid size={14} />
+        </ViewToggle>
+      </div>
+    </div>
+  )
+}
+
+function SortMenu({
+  field,
+  direction,
+  onSort,
+}: {
+  field: SortField
+  direction: SortDirection
+  onSort: (f: SortField) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const current = SORT_LABELS.find((s) => s.field === field)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown, true)
+    return () => document.removeEventListener('mousedown', onDown, true)
+  }, [open])
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title="排序方式"
+        className="flex h-8 items-center gap-1.5 rounded-fluent border border-aura-border bg-white px-2.5 text-[12px] text-aura-text fluent-transition hover:bg-aura-hover"
+      >
+        <ArrowDownUp size={13} className="text-aura-text-2" />
+        <span className="text-aura-text-2">{current?.label ?? '排序'}</span>
+        <span className="text-[10px] text-aura-text-3">{direction === 'asc' ? '↑' : '↓'}</span>
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-9 z-40 min-w-[168px] rounded-fluent-lg border border-aura-border bg-white p-1 shadow-fluent-pop animate-menu-in">
+          {SORT_LABELS.map((s) => (
+            <button
+              key={s.field}
+              type="button"
+              onClick={() => {
+                onSort(s.field)
+                setOpen(false)
+              }}
+              className="flex w-full items-center gap-2 rounded-fluent px-2.5 py-[7px] text-left text-[12.5px] text-aura-text fluent-transition hover:bg-aura-hover"
+            >
+              <span className="flex h-4 w-4 items-center justify-center">
+                {field === s.field && <Check size={12} className="text-aura-accent" />}
+              </span>
+              <span className="flex-1">{s.label}</span>
+              {field === s.field && (
+                <span className="text-[11px] text-aura-text-3">{direction === 'asc' ? '升序' : '降序'}</span>
+              )}
+            </button>
+          ))}
+          <div className="my-1 h-px bg-aura-border" />
+          <p className="px-2.5 py-1 text-[11px] text-aura-text-3">点击同一项可切换升/降序</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ToolButton({
+  label,
+  disabled = false,
+  danger = false,
+  onClick,
+  children,
+}: {
+  label: string
+  disabled?: boolean
+  danger?: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={[
+        'flex h-8 w-8 items-center justify-center rounded-fluent fluent-transition',
+        disabled
+          ? 'cursor-default text-aura-text-3/40'
+          : danger
+            ? 'text-aura-text-2 hover:bg-red-50 hover:text-red-600'
+            : 'text-aura-text-2 hover:bg-aura-hover hover:text-aura-text active:bg-aura-active',
+      ].join(' ')}
+    >
+      {children}
+    </button>
+  )
+}
+
+function ViewToggle({
+  active,
+  label,
+  onClick,
+  children,
+}: {
+  active: boolean
+  label: string
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={active}
+      title={label}
+      onClick={onClick}
+      className={[
+        'flex h-6 w-7 items-center justify-center rounded-[5px] fluent-transition',
+        active
+          ? 'bg-aura-active text-aura-accent'
+          : 'text-aura-text-3 hover:bg-aura-hover hover:text-aura-text-2',
+      ].join(' ')}
+    >
+      {children}
+    </button>
+  )
+}
+
+function Divider() {
+  return <div className="mx-1 h-5 w-px bg-aura-border" />
+}
+
+export default Toolbar

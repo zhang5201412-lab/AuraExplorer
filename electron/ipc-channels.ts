@@ -13,6 +13,7 @@ export const IPC = {
   },
   fs: {
     listDrives: 'fs:listDrives',
+    listKnownFolders: 'fs:listKnownFolders',
     readDir: 'fs:readDir',
     getPathInfo: 'fs:getPathInfo',
     openPath: 'fs:openPath',
@@ -24,6 +25,7 @@ export const IPC = {
     move: 'fs:move',
     trash: 'fs:trash',
     saveImage: 'fs:saveImage',
+    thumbUrl: 'fs:thumbUrl',
   },
   store: {
     read: 'store:read',

@@ -15,5 +15,6 @@ Thumbs.db
 .env.local
 .tmp-*
 *.tmp
-.workbuddy/docs-preview.png
+# 本地验证截图与工作区记忆（不纳入版本控制，但保留在本地）
+.workbuddy/*.png
 .workbuddy/memory/

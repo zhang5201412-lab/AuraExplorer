@@ -1,7 +1,7 @@
 import { app, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { DriveInfo, FileEntry, OperationResult, PathInfo } from '../../src/types/ipc'
+import type { DriveInfo, FileEntry, KnownFolder, OperationResult, PathInfo } from '../../src/types/ipc'
 
 /** 支持的图片扩展名（拼图引擎使用） */
 export const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'bmp']
@@ -56,13 +56,45 @@ export function listDrives(): DriveInfo[] {
   return drives
 }
 
+/** 常用位置：桌面 / 下载 / 文档 / 图片。不存在的自动剔除。 */
+export function listKnownFolders(): KnownFolder[] {
+  const defs: { key: string; label: string; get: () => string }[] = [
+    { key: 'desktop', label: '桌面', get: () => app.getPath('desktop') },
+    { key: 'downloads', label: '下载', get: () => app.getPath('downloads') },
+    { key: 'documents', label: '文档', get: () => app.getPath('documents') },
+    { key: 'pictures', label: '图片', get: () => app.getPath('pictures') },
+  ]
+
+  const out: KnownFolder[] = []
+  for (const def of defs) {
+    try {
+      const p = def.get()
+      if (p && fs.existsSync(p)) out.push({ key: def.key, label: def.label, path: p })
+    } catch {
+      /* 某些精简系统缺少该目录，跳过 */
+    }
+  }
+  return out
+}
+
 /** 读取目录条目；隐藏/系统文件保留但标记 isHidden */
 export function readDir(dirPath: string): FileEntry[] {
   const info = inspectPath(dirPath)
-  if (!info.exists) throw new Error('路径不存在')
+  if (!info.exists) throw new Error('路径不存在或已被移动')
   if (!info.isDirectory) throw new Error('目标不是文件夹')
 
-  const dirents = fs.readdirSync(info.resolved, { withFileTypes: true })
+  let dirents: fs.Dirent[]
+  try {
+    dirents = fs.readdirSync(info.resolved, { withFileTypes: true })
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'EACCES' || code === 'EPERM') {
+      throw new Error('无访问权限：该文件夹受系统保护')
+    }
+    if (code === 'ENOENT') throw new Error('路径不存在或已被移动')
+    throw err
+  }
+
   const entries: FileEntry[] = []
 
   for (const dirent of dirents) {
@@ -78,7 +110,7 @@ export function readDir(dirPath: string): FileEntry[] {
         size: isDirectory ? 0 : st.size,
         modifiedAt: st.mtimeMs,
         ext: isDirectory ? '' : rawExt.replace('.', '').toLowerCase(),
-        // MVP 简化：仅以点开头的条目视为隐藏；Windows 隐藏属性读取留待 M2
+        // MVP 简化：仅以点开头的条目视为隐藏
         isHidden: dirent.name.startsWith('.'),
       })
     } catch {

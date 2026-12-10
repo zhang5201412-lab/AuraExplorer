@@ -1,7 +1,15 @@
 import { ipcMain } from 'electron'
 import { IPC } from '../ipc-channels'
-import type { DriveInfo, FileEntry, IpcResult, OperationResult, PathInfo } from '../../src/types/ipc'
+import type {
+  DriveInfo,
+  FileEntry,
+  IpcResult,
+  KnownFolder,
+  OperationResult,
+  PathInfo,
+} from '../../src/types/ipc'
 import * as svc from '../services/fs-service'
+import { toThumbUrl } from '../services/file-protocol'
 
 const ok = <T>(data: T): IpcResult<T> => ({ ok: true, data })
 const fail = (err: unknown): IpcResult<never> => ({
@@ -22,6 +30,11 @@ function wrap<A extends unknown[], R>(fn: (...args: A) => R | Promise<R>) {
 
 export function registerFsHandlers(): void {
   ipcMain.handle(IPC.fs.listDrives, wrap((): DriveInfo[] => svc.listDrives()))
+
+  ipcMain.handle(
+    IPC.fs.listKnownFolders,
+    wrap((): KnownFolder[] => svc.listKnownFolders()),
+  )
 
   ipcMain.handle(IPC.fs.readDir, wrap((_e, p: string): FileEntry[] => svc.readDir(p)))
 
@@ -85,5 +98,10 @@ export function registerFsHandlers(): void {
     wrap((_e, defaultName: string, dataUrl: string): Promise<OperationResult> =>
       svc.saveImageDataUrl(defaultName, dataUrl),
     ),
+  )
+
+  ipcMain.handle(
+    IPC.fs.thumbUrl,
+    wrap((_e, p: string): string => toThumbUrl(p)),
   )
 }

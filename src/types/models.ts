@@ -24,6 +24,21 @@ export interface TagsFile {
 /** 视图模式 */
 export type ViewMode = 'list' | 'grid'
 
+/** 排序字段 */
+export type SortField = 'name' | 'modifiedAt' | 'type' | 'size'
+
+/** 排序方向 */
+export type SortDirection = 'asc' | 'desc'
+
+/** 剪贴板操作类型 */
+export type ClipboardMode = 'copy' | 'cut'
+
+/** 剪贴板状态（仅存于渲染进程内存，不落盘） */
+export interface ClipboardState {
+  mode: ClipboardMode
+  paths: string[]
+}
+
 /** 拼图配置 */
 export interface CollageOptions {
   columns: number

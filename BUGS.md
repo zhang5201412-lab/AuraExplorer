@@ -49,6 +49,8 @@
 | BUG-004 | S3 | M1 / 开发模式 | `npm run dev` 报 `ERR_CONNECTION_REFUSED` 加载 `http://localhost:5273/` | 1. `npm run dev` 2. Electron 尝试加载 dev server | Vite 在 Windows 上可能只监听 IPv6 回环 `::1`，而 Electron/代理环境下 `localhost` 解析到 `127.0.0.1` 导致连接被拒绝 | `vite.config.ts` 显式设置 `server.host: '127.0.0.1'`；`dev.mjs` 使用 `server.resolvedUrls` 实际地址而非硬编码 | ✅ 已验证：日志显示 `http://127.0.0.1:5273/` 并加载成功 | 已关闭 | 2026-12-10 |
 | BUG-005 | S3 | M1 / 构建 | `npm run build` 报 `Invalid target "electron33" in "--target=electron33"` | 1. `npm run build` 2. esbuild 编译主进程失败 | esbuild 0.24 不支持 `electron33` 作为 target 名 | 改用 `node20`（Electron 33 内置 Node 20，语义等价） | ✅ 已验证：主进程与 preload 构建成功 | 已关闭 | 2026-12-10 |
 | BUG-006 | S4 | M1 / 构建 | Vite 构建输出 `MODULE_TYPELESS_PACKAGE_JSON` 警告，`postcss.config.js` 被重新解析为 ES module | 1. `npm run build:renderer` 2. 观察警告 | `postcss.config.js` 使用 ESM `export default`，但 `package.json` 未声明 `"type": "module"` | 改为 CommonJS `module.exports`，避免新增 `type: module` 影响主进程 CJS 产物 | ✅ 已验证：构建无该警告 | 已关闭 | 2026-12-10 |
+| BUG-007 | S1 | M2 / 缩略图 | 大图标视图下图片全部加载失败，回退为占位图标；主进程日志 `stat '\\d\AuraExplorer...\test0.png'` | 1. 打开含图片的文件夹 2. 切到大图标视图 3. 缩略图全部不显示 | **URL 解析歧义**：`aura-file://D:/a.png` 中 `D:` 被 WHATWG URL 解析为 hostname 并小写化为 `d`，冒号被丢弃，路径退化为 `\\d\...` 无效路径。中途还误用了 `net.fetch(file://)`（在协议处理器内不可靠，报 `ERR_FILE_NOT_FOUND`） | 改用 **query 传参**彻底规避路径/主机歧义：`aura-file://thumb/?p=<encodeURIComponent(absPath)>`；协议内从 `searchParams.get('p')` 取路径，并用 `createReadStream` 直接返回文件流（替代 `net.fetch`） | ✅ 已验证：3 张测试图 `naturalWidth > 0`，`schemes=["aura-file"]`，`failed=0` | 已关闭 | 2026-12-10 |
+| BUG-008 | S3 | M2 / 导航栏 | 深层路径下 `C:\Users\Administrator\Documents` 的面包屑只显示「此电脑」和末段，中间层级消失 | 1. 进入任意 3 层以上目录 2. 观察面包屑 | 面包屑容器使用 Flex 布局，中间分段未加 `shrink-0`，空间不足时被压缩为 0 宽度（视觉上"消失"）；容器还是 `overflow-hidden` 无法滚动 | 分段容器与按钮均加 `shrink-0`；容器改 `overflow-x-auto scrollbar-none`；新增 `useEffect` 在路径变化时把滚动位置推到最右，保证当前层可见 | ✅ 已验证：5 段全部可见，宽度 50/23/43/88/77px，`allVisible=true` | 已关闭 | 2026-12-10 |
 
 ---
 
@@ -100,12 +102,19 @@
 
 | 指标 | 数值 |
 | --- | --- |
-| 累计登记 | 6 |
-| 已关闭 | 6 |
+| 累计登记 | 8 |
+| 已关闭 | 8 |
 | 未关闭 | 0 |
 | S1 未关闭 | 0 |
 | S2 未关闭 | 0 |
 | 平均修复时长 | 同日内完成 |
+
+### 本里程碑缺陷分布（M2）
+
+| 类型 | 数量 | 编号 |
+| --- | --- | --- |
+| 功能实现缺陷 | 2 | BUG-007（缩略图协议）、BUG-008（面包屑布局） |
+| 里程碑状态 | — | M2 交付时未关闭缺陷 **0** |
 
 ---
 

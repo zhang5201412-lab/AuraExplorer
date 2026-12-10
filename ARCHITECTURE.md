@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v0.1.0 |
+| 文档版本 | v0.2.0 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -104,26 +104,42 @@ AuraExplorer/
 │  │  └─ app-handlers.ts
 │  └─ services/
 │     ├─ fs-service.ts
-│     └─ store-service.ts
+│     ├─ store-service.ts
+│     └─ file-protocol.ts     # aura-file:// 缩略图协议
 ├─ src/
 │  ├─ main.tsx                # React 挂载
-│  ├─ App.tsx                 # 应用壳
+│  ├─ App.tsx                 # 应用壳 + 快捷键编排
 │  ├─ index.css               # Tailwind 入口 + Fluent 基础样式
 │  ├─ types/
-│  │  ├─ ipc.ts               # IPC 请求/响应类型
-│  │  └─ models.ts            # 业务模型（FileEntry / PinnedTag / ToolDef）
-│  ├─ components/
-│  │  ├─ TitleBar.tsx         # 顶部标签栏（MVP 为占位）
-│  │  ├─ Sidebar.tsx          # 左侧栏
-│  │  └─ ui/                  # 通用原子组件
-│  ├─ features/
-│  │  ├─ file-browser/
-│  │  ├─ pinned-tags/
-│  │  ├─ collage/
-│  │  └─ toolbox/
+│  │  ├─ ipc.ts               # IPC 请求/响应类型 + AuraApi
+│  │  ├─ models.ts            # 业务模型（PinnedTag/ViewMode/SortField/CollageOptions）
+│  │  └─ global.d.ts          # window.aura 类型声明
+│  ├─ lib/
+│  │  └─ format.ts            # 纯函数：大小/日期/类型/路径分割/父级/盘符
 │  ├─ hooks/
-│  └─ lib/
-└─ dist/ dist-electron/ release/   # 构建产物（git 忽略）
+│  │  ├─ useBrowser.ts        # 标签页 + 历史栈 + 排序 + 选择 + 加载目录
+│  │  └─ useFileActions.ts    # 剪贴板 + 增删改 + Toast
+│  ├─ components/
+│  │  ├─ TitleBar.tsx         # 标签页 + 窗口控制按钮
+│  │  ├─ NavigationBar.tsx    # 前进后退 + 可编辑面包屑 + 搜索
+│  │  ├─ Toolbar.tsx          # 快捷操作 + 排序菜单 + 视图切换
+│  │  ├─ Sidebar.tsx          # 常用位置 + 盘符容量条
+│  │  ├─ FileList.tsx         # 列表/大图标视图 + 多选 + 右键
+│  │  ├─ ThisPCView.tsx       # 「此电脑」盘符卡片网格
+│  │  ├─ StatusBar.tsx        # 项目/选中/大小统计
+│  │  ├─ ContextMenu.tsx      # Win11 圆角右键菜单
+│  │  ├─ ConfirmDialog.tsx    # 危险操作二次确认
+│  │  ├─ ToastStack.tsx       # 右下角轻提示
+│  │  ├─ RenameInput.tsx      # 行内重命名输入框
+│  │  ├─ FileGlyph.tsx        # 扩展名 → 图标与配色
+│  │  └─ Thumbnail.tsx        # aura-file 缩略图
+│  └─ features/
+│     ├─ pinned-tags/         # M3
+│     ├─ collage/             # M4
+│     └─ toolbox/             # M5
+├─ scripts/
+│  ├─ dev.mjs                 # 开发模式编排（vite + esbuild watch + electron）
+│  └─ build-electron.mjs      # 主进程/preload 构建脚本
 ```
 
 ---
@@ -136,8 +152,9 @@ AuraExplorer/
 
 | 通道 | 入参 | 出参 | 说明 |
 | --- | --- | --- | --- |
-| `fs:listDrives` | — | `DriveInfo[]` | 列出可用盘符 |
-| `fs:readDir` | `{ path: string }` | `{ entries: FileEntry[] }` | 读取目录条目 |
+| `fs:listDrives` | — | `DriveInfo[]` | 列出可用盘符（含容量） |
+| `fs:listKnownFolders` | — | `KnownFolder[]` | 常用位置（桌面/下载/文档/图片） |
+| `fs:readDir` | `{ path: string }` | `{ entries: FileEntry[] }` | 读取目录条目，权限错误已分类 |
 | `fs:getPathInfo` | `{ path: string }` | `PathInfo` | 路径是否存在/是否目录 |
 | `fs:openPath` | `{ path: string }` | `{ ok: boolean }` | 用系统默认程序打开 |
 | `fs:showInExplorer` | `{ path: string }` | `{ ok: boolean }` | 在系统资源管理器中定位 |
@@ -148,6 +165,32 @@ AuraExplorer/
 | `fs:move` | `{ sources: string[], targetDir: string }` | `{ ok, results }` | 移动/剪切粘贴 |
 | `fs:trash` | `{ paths: string[] }` | `{ ok, failed }` | **移至系统回收站** |
 | `fs:saveImage` | `{ defaultName: string, dataUrl: string }` | `{ ok, path? }` | 保存拼图 PNG（弹系统保存框） |
+| `fs:thumbUrl` | `{ path: string }` | `string` | 本地路径 → `aura-file://` 缩略图 URL |
+
+### 4.1.1 自定义协议 `aura-file://`（M2 新增）
+
+**用途**：大图标视图加载本地图片缩略图，避免 base64 走 IPC 造成的内存占用与滚动卡顿。
+
+**URL 格式**
+
+```
+aura-file://thumb/?p=<encodeURIComponent(绝对路径)>
+例：aura-file://thumb/?p=D%3A%5C%E9%A1%B9%E7%9B%AE%5Ca.png
+```
+
+**为什么用 query 传参（重要设计决策）**
+
+- 直觉写法 `aura-file://D:/a.png` 会被 WHATWG URL 解析器把 `D:` 当成 **hostname**，小写化为 `d` 并丢弃冒号，路径退化为 `\\d\a.png` → `stat` 失败（见 `BUGS.md` BUG-007）。
+- `file://` 前缀替换方案同样不可靠，`net.fetch(file://)` 在 `protocol.handle` 内会报 `ERR_FILE_NOT_FOUND`。
+- 把绝对路径整体 `encodeURIComponent` 后放入 query，配合 `?` 前固定的虚拟 host `thumb`，彻底消除路径/主机解析歧义。
+
+**安全约束**
+
+- 仅白名单扩展名（`jpg/jpeg/png/webp/gif/bmp/ico/avif/svg`）可读取，其他一律 `403`，防止借该协议探测系统文件内容。
+- 只读，不允许写入。
+- 文件流由 `fs.createReadStream` 直接返回，不经网络栈。
+
+**注册时机**：`protocol.registerSchemesAsPrivileged` 必须在 `app.whenReady` **之前**调用；`protocol.handle` 在 ready 之后注册。
 
 **统一响应包络**
 

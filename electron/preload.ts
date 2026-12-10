@@ -15,6 +15,7 @@ const api: AuraApi = {
   },
   fs: {
     listDrives: () => ipcRenderer.invoke(IPC.fs.listDrives),
+    listKnownFolders: () => ipcRenderer.invoke(IPC.fs.listKnownFolders),
     readDir: (path) => ipcRenderer.invoke(IPC.fs.readDir, path),
     getPathInfo: (path) => ipcRenderer.invoke(IPC.fs.getPathInfo, path),
     openPath: (path) => ipcRenderer.invoke(IPC.fs.openPath, path),
@@ -28,6 +29,7 @@ const api: AuraApi = {
     trash: (paths) => ipcRenderer.invoke(IPC.fs.trash, paths),
     saveImage: (defaultName, dataUrl) =>
       ipcRenderer.invoke(IPC.fs.saveImage, defaultName, dataUrl),
+    thumbUrl: (path) => ipcRenderer.invoke(IPC.fs.thumbUrl, path),
   },
   store: {
     read: (key) => ipcRenderer.invoke(IPC.store.read, key),

@@ -1,62 +1,151 @@
-import { Plus, X, FolderHeart } from 'lucide-react'
+import { FolderHeart, Plus, X, Minus, Square, Copy } from 'lucide-react'
+import { useState } from 'react'
+import type { TabState } from '../hooks/useBrowser'
+import { basename } from '../lib/format'
+
+interface Props {
+  tabs: TabState[]
+  activeId: string
+  onActivate: (id: string) => void
+  onClose: (id: string) => void
+  onNew: () => void
+}
 
 /**
- * 顶部标签栏（M1 为占位外观）。
- * 左侧为常驻文件夹标签区，右侧为窗口控制按钮占位。
- * M3 将接入真实标签数据与拖拽排序。
+ * 顶部标题栏 + 标签页条。
+ * 整体为窗口拖拽区，交互元素标记 app-no-drag。
+ * 右侧为自绘窗口控制按钮（frame:false 后系统按钮不再存在）。
  */
-export function TitleBar() {
+export function TitleBar({ tabs, activeId, onActivate, onClose, onNew }: Props) {
+  const [maximized, setMaximized] = useState(false)
+
+  const handleMaximize = async () => {
+    const res = await window.aura.app.maximizeToggle()
+    if (res.ok) setMaximized(res.data)
+  }
+
   return (
-    <div className="app-drag flex h-11 shrink-0 items-center gap-2 border-b border-aura-border bg-aura-bg pl-3 pr-0">
+    <div className="app-drag flex h-10 shrink-0 items-stretch border-b border-aura-border bg-aura-bg">
       {/* 应用标识 */}
-      <div className="flex items-center gap-2 pr-1">
-        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-aura-accent text-white">
-          <FolderHeart size={13} strokeWidth={2.2} />
+      <div className="flex items-center gap-2 pl-3 pr-2">
+        <div className="flex h-[22px] w-[22px] items-center justify-center rounded-md bg-aura-accent text-white">
+          <FolderHeart size={12} strokeWidth={2.4} />
         </div>
-        <span className="text-[12.5px] font-semibold tracking-tight text-aura-text">
+        <span className="whitespace-nowrap text-[12px] font-semibold tracking-tight text-aura-text">
           AuraExplorer
         </span>
       </div>
 
-      <div className="h-5 w-px bg-aura-border" />
+      {/* 标签页区 */}
+      <div className="app-no-drag flex min-w-0 flex-1 items-end gap-1 overflow-x-auto px-1 pb-[1px] scrollbar-none">
+        {tabs.map((tab) => {
+          const isActive = tab.id === activeId
+          const label = tab.path ? basename(tab.path) : '此电脑'
+          return (
+            <div
+              key={tab.id}
+              role="tab"
+              aria-selected={isActive}
+              title={tab.path || '此电脑'}
+              onClick={() => onActivate(tab.id)}
+              onAuxClick={(e) => {
+                // 鼠标中键关闭
+                if (e.button === 1) {
+                  e.preventDefault()
+                  onClose(tab.id)
+                }
+              }}
+              className={[
+                'group relative flex h-[30px] max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-fluent px-2.5 text-[12px] fluent-transition',
+                isActive
+                  ? 'bg-aura-surface text-aura-text shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]'
+                  : 'text-aura-text-2 hover:bg-aura-hover',
+              ].join(' ')}
+            >
+              {isActive && (
+                <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-aura-accent" />
+              )}
+              <FolderHeart
+                size={12}
+                className={isActive ? 'shrink-0 text-aura-accent' : 'shrink-0 text-aura-text-3'}
+              />
+              <span className="truncate">{label}</span>
+              {tabs.length > 1 && (
+                <button
+                  type="button"
+                  aria-label="关闭标签页"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onClose(tab.id)
+                  }}
+                  className={[
+                    'ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded fluent-transition',
+                    isActive
+                      ? 'opacity-60 hover:bg-black/10 hover:opacity-100'
+                      : 'opacity-0 group-hover:opacity-60 hover:!opacity-100',
+                  ].join(' ')}
+                >
+                  <X size={10} strokeWidth={2.5} />
+                </button>
+              )}
+            </div>
+          )
+        })}
 
-      {/* 常驻标签占位 */}
-      <div className="app-no-drag flex flex-1 items-center gap-1 overflow-x-auto">
-        <div className="flex h-7 items-center gap-1.5 rounded-fluent bg-white px-2.5 text-[12px] text-aura-text shadow-fluent">
-          <FolderHeart size={12} className="text-aura-accent" />
-          <span>常驻标签占位</span>
-          <button
-            type="button"
-            disabled
-            className="ml-0.5 flex h-4 w-4 items-center justify-center rounded text-aura-text-3"
-            title="移除标签"
-          >
-            <X size={10} />
-          </button>
-        </div>
         <button
           type="button"
-          disabled
-          title="固定当前文件夹到标签栏"
-          className="flex h-7 w-7 items-center justify-center rounded-fluent border border-dashed border-aura-border text-aura-text-3"
+          onClick={onNew}
+          title="新建标签页 (Ctrl+T)"
+          className="mb-[3px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-fluent text-aura-text-2 fluent-transition hover:bg-aura-hover hover:text-aura-text"
         >
-          <Plus size={13} />
+          <Plus size={14} />
         </button>
       </div>
 
-      {/* 窗口控制按钮占位（frame:true 时系统自带，此处仅作视觉占位） */}
-      <div className="app-no-drag flex h-11 items-center" aria-hidden="true">
-        <div className="flex h-11 w-11 items-center justify-center text-[10px] text-aura-text-3">
-          —
-        </div>
-        <div className="flex h-11 w-11 items-center justify-center text-[10px] text-aura-text-3">
-          ▢
-        </div>
-        <div className="flex h-11 w-11 items-center justify-center text-[10px] text-aura-text-3">
-          ✕
-        </div>
+      {/* 自绘窗口控制按钮 */}
+      <div className="app-no-drag flex items-stretch">
+        <WindowButton label="最小化" onClick={() => void window.aura.app.minimize()}>
+          <Minus size={14} strokeWidth={1.8} />
+        </WindowButton>
+        <WindowButton label={maximized ? '向下还原' : '最大化'} onClick={() => void handleMaximize()}>
+          {maximized ? (
+            <Copy size={12} strokeWidth={1.8} className="-scale-x-100" />
+          ) : (
+            <Square size={11} strokeWidth={1.8} />
+          )}
+        </WindowButton>
+        <WindowButton label="关闭" danger onClick={() => void window.aura.app.close()}>
+          <X size={14} strokeWidth={1.8} />
+        </WindowButton>
       </div>
     </div>
+  )
+}
+
+function WindowButton({
+  label,
+  onClick,
+  danger = false,
+  children,
+}: {
+  label: string
+  onClick: () => void
+  danger?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={[
+        'flex w-[46px] items-center justify-center text-aura-text fluent-transition',
+        danger ? 'hover:bg-[#c42b1c] hover:text-white' : 'hover:bg-black/[0.06]',
+      ].join(' ')}
+    >
+      {children}
+    </button>
   )
 }
 
