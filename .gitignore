@@ -15,3 +15,4 @@ Thumbs.db
 .env.local
 .tmp-*
 *.tmp
+.workbuddy/docs-preview.png
