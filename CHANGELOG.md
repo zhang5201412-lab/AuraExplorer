@@ -33,6 +33,7 @@
 - **开发编排脚本**：`scripts/dev.mjs` 组合 esbuild watch + Vite dev server + Electron 启动；`scripts/build-electron.mjs` 生产构建主进程。
 - **工程配置**：双 `tsconfig`（渲染/主进程分离）、`vite.config.ts`（`base: './'`、别名 `@`）、`postcss.config.js`、`.gitignore`、`electron-builder` NSIS 配置。
 - **Git 仓库初始化**：完成首次提交 `chore: init AuraExplorer project and 7 core docs`。
+- **GitHub 远程仓库**：已在 `zhang5201412-lab/AuraExplorer` 创建仓库并推送 `main` 分支，本地分支已建立 upstream 跟踪。
 
 ### 技术决策 Changed
 
@@ -42,8 +43,21 @@
 
 ### 已知限制 Known Limitations
 
-- GitHub 远程仓库尚未关联推送：本机未安装 GitHub CLI 且无 SSH 凭据，需用户完成一次授权（详见 `TASKS.md` 阻塞项 `BLK-1`）。
 - 启动界面为占位骨架，顶部标签栏与左侧栏内容为静态占位，真实功能在 M2/M3 实装。
+- 受限桌面/远程会话需显式设置 `AURA_DISABLE_GPU=1` 与 `AURA_NO_SANDBOX=1` 才能启动（见"环境适配"）。正常 Win11 桌面无需任何环境变量。
+
+### 环境适配 Environment Compatibility
+
+冷启动过程中定位并修复了 4 个与宿主环境强相关的问题（详见 `BUGS.md` BUG-001~006）：
+
+| 环境变量 | 作用 | 何时需要 |
+| --- | --- | --- |
+| `AURA_DISABLE_GPU=1` | 关闭硬件加速 + `in-process-gpu` | GPU 进程崩溃（远程桌面 / 虚拟机 / 受限沙箱） |
+| `AURA_NO_SANDBOX=1` | `no-sandbox` + `disable-gpu-sandbox` | 页面加载 `ERR_FAILED`，仅 `data:` URL 可用 |
+| `AURA_OPEN_DEVTOOLS=1` | 开发模式自动打开 DevTools | 调试时按需开启 |
+| `AURA_CAPTURE=<path>` | 页面就绪后截图并退出 | 自动化验证窗口渲染 |
+
+`scripts/dev.mjs` 启动 Electron 时自动剔除 `ELECTRON_RUN_AS_NODE`，避免 electron 退化为纯 Node 运行。
 
 ### 安全 Security
 

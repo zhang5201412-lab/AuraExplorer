@@ -43,7 +43,12 @@
 
 | 编号 | 严重度 | 模块 | 现象 | 复现步骤 | 根因分析 | 修复方案 | 回归验证 | 状态 | 登记日期 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| _（暂无）_ | — | — | — | — | — | — | — | — | — |
+| BUG-001 | S1 | M1 / Electron 启动 | `npm run dev` 后 Electron 立即退出，报 `TypeError: Cannot read properties of undefined (reading 'requestSingleInstanceLock')` | 1. `npm install` 2. `npm run dev` 3. Electron 主进程启动即崩溃 | 当前宿主环境注入了 `ELECTRON_RUN_AS_NODE=1`，导致 `electron.exe` 以纯 Node 模式运行，`require('electron')` 只返回二进制路径字符串，`app` / `BrowserWindow` 全部为 `undefined` | `scripts/dev.mjs` 启动 Electron 前从 `env` 中剔除 `ELECTRON_RUN_AS_NODE` | ✅ 已验证：启动后窗口正常弹出，主进程正常运行 | 已关闭 | 2026-12-10 |
+| BUG-002 | S1 | M1 / Electron 启动 | Electron 启动后反复输出 `GPU process exited unexpectedly: exit_code=5`，最终 `FATAL: GPU process isn't usable. Goodbye.` 进程退出 | 1. `npm run dev` 2. 窗口创建阶段崩溃 | 当前会话为受限桌面/远程环境，Chromium 独立 GPU 进程沙箱无法启动，GPU 进程连续失败触发 FATAL | `electron/main.ts` 增加 GPU 兜底：`AURA_DISABLE_GPU=1` 或 RDP 会话（`SESSIONNAME` 以 RDP 开头）时自动 `app.disableHardwareAcceleration()` + `app.commandLine.appendSwitch('in-process-gpu')`。真机保留硬件加速 | ✅ 已验证：降级后进程稳定运行 >15 分钟无崩溃 | 已关闭 | 2026-12-10 |
+| BUG-003 | S2 | M1 / 页面加载 | 兼容模式下窗口能创建，但 `loadURL` / `loadFile` 全部 `ERR_FAILED (-2)`，只有 `data:` URL 能加载 | 1. 启动 Electron 2. 加载本地文件或 dev server | 受限环境禁止 Chromium 启动渲染沙箱子进程，导致所有网络/文件协议加载失败 | 增加显式开关 `AURA_NO_SANDBOX=1`：开启时 `appendSwitch('no-sandbox')` + `disable-gpu-sandbox`。**默认关闭，保持 Win11 桌面安全基线不变** | ✅ 已验证：开启后页面正常加载，界面渲染与 IPC 均正常 | 已关闭 | 2026-12-10 |
+| BUG-004 | S3 | M1 / 开发模式 | `npm run dev` 报 `ERR_CONNECTION_REFUSED` 加载 `http://localhost:5273/` | 1. `npm run dev` 2. Electron 尝试加载 dev server | Vite 在 Windows 上可能只监听 IPv6 回环 `::1`，而 Electron/代理环境下 `localhost` 解析到 `127.0.0.1` 导致连接被拒绝 | `vite.config.ts` 显式设置 `server.host: '127.0.0.1'`；`dev.mjs` 使用 `server.resolvedUrls` 实际地址而非硬编码 | ✅ 已验证：日志显示 `http://127.0.0.1:5273/` 并加载成功 | 已关闭 | 2026-12-10 |
+| BUG-005 | S3 | M1 / 构建 | `npm run build` 报 `Invalid target "electron33" in "--target=electron33"` | 1. `npm run build` 2. esbuild 编译主进程失败 | esbuild 0.24 不支持 `electron33` 作为 target 名 | 改用 `node20`（Electron 33 内置 Node 20，语义等价） | ✅ 已验证：主进程与 preload 构建成功 | 已关闭 | 2026-12-10 |
+| BUG-006 | S4 | M1 / 构建 | Vite 构建输出 `MODULE_TYPELESS_PACKAGE_JSON` 警告，`postcss.config.js` 被重新解析为 ES module | 1. `npm run build:renderer` 2. 观察警告 | `postcss.config.js` 使用 ESM `export default`，但 `package.json` 未声明 `"type": "module"` | 改为 CommonJS `module.exports`，避免新增 `type: module` 影响主进程 CJS 产物 | ✅ 已验证：构建无该警告 | 已关闭 | 2026-12-10 |
 
 ---
 
@@ -95,12 +100,12 @@
 
 | 指标 | 数值 |
 | --- | --- |
-| 累计登记 | 0 |
-| 已关闭 | 0 |
+| 累计登记 | 6 |
+| 已关闭 | 6 |
 | 未关闭 | 0 |
 | S1 未关闭 | 0 |
 | S2 未关闭 | 0 |
-| 平均修复时长 | — |
+| 平均修复时长 | 同日内完成 |
 
 ---
 

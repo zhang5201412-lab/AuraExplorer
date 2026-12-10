@@ -308,7 +308,25 @@ interface CollageOptions {
 
 ---
 
-## 8. 风险与对策
+## 8. 运行环境适配（环境变量）
+
+主进程与开发脚本支持以下环境变量，用于适配受限桌面环境（远程桌面 / 虚拟机 / CI 沙箱）。
+**正常 Win11 桌面无需设置任何变量**，默认即开启硬件加速与完整沙箱。
+
+| 变量 | 处理位置 | 行为 |
+| --- | --- | --- |
+| `AURA_DISABLE_GPU=1` | `electron/main.ts` | `app.disableHardwareAcceleration()` + `in-process-gpu`，规避 GPU 进程崩溃 FATAL |
+| —（RDP 自动） | `electron/main.ts` | 检测 `SESSIONNAME` 以 `RDP` 开头时自动等同 `AURA_DISABLE_GPU=1` |
+| `AURA_NO_SANDBOX=1` | `electron/main.ts` | `no-sandbox` + `disable-gpu-sandbox`，解决页面加载 `ERR_FAILED(-2)` |
+| `AURA_OPEN_DEVTOOLS=1` | `electron/main.ts` | 开发模式自动打开 DevTools（默认关闭） |
+| `AURA_CAPTURE=<png>` | `electron/main.ts` | 页面就绪后截图并退出，用于自动化验证渲染 |
+| `ELECTRON_RUN_AS_NODE` | `scripts/dev.mjs` | **启动前强制剔除**。若被宿主注入，electron 会退化为纯 Node，`require('electron')` 只返回路径字符串 |
+
+**Vite 绑定约定**：`server.host` 固定为 `127.0.0.1`。Windows 下 Vite 默认可能只监听 `::1`，导致 Electron 走 `localhost → 127.0.0.1` 时 `ERR_CONNECTION_REFUSED`。
+
+---
+
+## 9. 风险与对策
 
 | 风险 | 影响 | 对策 |
 | --- | --- | --- |

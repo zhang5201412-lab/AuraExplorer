@@ -63,6 +63,23 @@ npm run dev
 > npm install
 > ```
 
+### 受限环境启动
+
+在**远程桌面 / 虚拟机 / 受限沙箱会话**中，Chromium 的 GPU 进程与渲染沙箱可能无法启动，表现为进程崩溃或页面 `ERR_FAILED`。此时加上兼容开关：
+
+```bash
+AURA_DISABLE_GPU=1 AURA_NO_SANDBOX=1 npm run dev
+```
+
+| 变量 | 作用 |
+| --- | --- |
+| `AURA_DISABLE_GPU=1` | 关闭硬件加速并把 GPU 内联到主进程 |
+| `AURA_NO_SANDBOX=1` | 关闭渲染沙箱（仅受限环境使用，正常桌面勿开） |
+| `AURA_OPEN_DEVTOOLS=1` | 开发模式自动打开 DevTools |
+| `AURA_CAPTURE=D:\shot.png` | 页面就绪后截图并退出，用于自动化验证 |
+
+> 正常 Windows 11 桌面**不需要**任何环境变量，默认保留硬件加速与沙箱，Canvas 拼图性能更佳。
+
 ---
 
 ## 常用脚本
@@ -75,6 +92,21 @@ npm run dev
 | `npm run preview` | 构建后以生产模式启动 Electron |
 | `npm run pack` | 打包为免安装目录 `release/win-unpacked/` |
 | `npm run dist` | 打包为 NSIS 安装包 `release/AuraExplorer Setup 0.1.0.exe` |
+
+---
+
+## 已验证状态（v0.1.0）
+
+| 项目 | 结果 |
+| --- | --- |
+| 7 个核心文档 | ✅ 建齐 |
+| 双份 TypeScript 类型检查 | ✅ 通过（渲染进程 + 主进程） |
+| 生产构建 | ✅ 通过（`dist/` 159KB JS / 10.9KB CSS） |
+| 开发模式窗口弹出 | ✅ 已验证（窗口句柄有效，标题 `AuraExplorer`） |
+| IPC 通路 | ✅ 已验证（`window.aura` 暴露 `app`/`fs`/`store`，`app:getInfo` 返回真实版本与 userData 路径） |
+| 界面渲染 | ✅ 已验证（截图确认三区布局与「AuraExplorer 初始化成功」正常显示） |
+| Git 提交 | ✅ `08aaa6f chore: init AuraExplorer project and 7 core docs` |
+| GitHub 推送 | ✅ `zhang5201412-lab/AuraExplorer` `main` 分支 |
 
 ---
 
