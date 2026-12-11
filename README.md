@@ -5,7 +5,7 @@
 一款独立的 **Windows 11 Fluent Design** 现代风格桌面文件管理器。
 **不修改、不替换 Windows 系统底层进程**，与系统资源管理器共存，确保系统绝对安全。
 
-![status](https://img.shields.io/badge/version-0.1.0-blue) ![platform](https://img.shields.io/badge/platform-Windows%2011%20x64-lightgrey) ![license](https://img.shields.io/badge/license-MIT-green)
+![status](https://img.shields.io/badge/version-1.4.0-blue) ![platform](https://img.shields.io/badge/platform-Windows%2011%20x64-lightgrey) ![license](https://img.shields.io/badge/license-MIT-green)
 
 ---
 
@@ -17,6 +17,9 @@
 | **自定义常驻文件夹标签** | 双入口钉住、自定义别名与 6 色标记、拖拽排序、重启不丢、失效路径友好提示 | ✅ M3 |
 | **一键文件夹图片拼图** | 扫描当前文件夹图片，Canvas 2D 生成整齐网格大图，实时预览 + 三种导出方式 | ✅ M4 |
 | **内置效率工具箱** | 注册表架构，新增工具只加一个文件；内含批量重命名、隐藏文件开关 | ✅ M5 |
+| **后台传输不卡窗口** | worker_threads 分块复制/移动 + 实时进度浮窗 + 安全取消 | ✅ v1.4.0 |
+| **大目录秒开** | 列表/图标视口虚拟滚动 + 目录扫描作废 + 缩略图防卡死 | ✅ v1.4.0 |
+| **删除更稳更懂你** | 回收站优先、占用/权限中文提示、无回收站中文二次确认兜底 | ✅ v1.4.0 |
 
 ---
 
@@ -26,8 +29,8 @@
 
 | 产物 | 路径 | 说明 |
 | --- | --- | --- |
-| **便携版** | `release/AuraExplorer-1.3.2-portable.exe` | **双击即用，免安装**（80 MB） |
-| 安装包 | `release/AuraExplorer-1.3.2-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
+| **便携版** | `release/AuraExplorer-1.4.0-portable.exe` | **双击即用，免安装**（80 MB） |
+| 安装包 | `release/AuraExplorer-1.4.0-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
 | 解包版 | `release/win-unpacked/AuraExplorer.exe` | 绿色目录版，可直接运行（181 MB） |
 
 > 首次运行若被 SmartScreen 拦截：点「更多信息」→「仍要运行」（本版未做代码签名）。
@@ -105,7 +108,7 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 
 ---
 
-## 已验证状态（v1.3.2）
+## 已验证状态（v1.4.0）
 
 | 里程碑 | 验收项 | 结果 |
 | --- | --- | --- |
@@ -163,6 +166,11 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 | v1.3.2 | ZIP 压缩解压 | ✅ 零依赖，重名自动避让 |
 | v1.3.2 | 打开方式 / 属性 | ✅ 系统弹窗 + Win11 属性面板 |
 | v1.3.2 | 边缘防溢出 | ✅ 靠右下弹出仍完整可见 |
+| v1.4.0 | 230MB 复制不卡窗 | ✅ 502ms，主进程 IPC P50 4ms / 最大 5ms，SHA-256 一致 |
+| v1.4.0 | 跨盘复制 / 移动 | ✅ D:→H: 2115ms、H:→D: 723ms，校验后删源 |
+| v1.4.0 | 进度浮窗 / 取消 | ✅ 百分比 / 速率 / 文件数 / 取消按钮齐全，残缺目标已清理 |
+| v1.4.0 | 1200 文件目录 | ✅ DOM 20~40 项，快速切目录无旧列表串入 |
+| v1.4.0 | 删除兜底 | ✅ 中文二次确认 + 受控永久删除，零英文裸报错 |
 
 ---
 
@@ -409,8 +417,8 @@ npm run dist
 
 | 产物 | 路径 | 大小 |
 | --- | --- | --- |
-| 便携版（双击即用） | `release/AuraExplorer-1.3.2-portable.exe` | 80 MB |
-| NSIS 安装包 | `release/AuraExplorer-1.3.2-setup.exe` | 81 MB |
+| 便携版（双击即用） | `release/AuraExplorer-1.4.0-portable.exe` | 80 MB |
+| NSIS 安装包 | `release/AuraExplorer-1.4.0-setup.exe` | 81 MB |
 | 解包目录 | `release/win-unpacked/AuraExplorer.exe` | 181 MB |
 
 安装包支持自定义安装路径，**不请求管理员权限**，不写入系统目录。
@@ -457,7 +465,7 @@ AuraExplorer/
 
 - 渲染进程 `contextIsolation: true`、`nodeIntegration: false`，无 Node 能力。
 - 所有系统能力经 `preload` 的 `contextBridge` 白名单暴露，IPC 通道名集中定义。
-- 删除操作一律走系统回收站（`shell.trashItem`），不做不可恢复删除。
+- 删除操作 100% 优先走系统回收站（`shell.trashItem`）；仅当目标分区不支持回收站时，才在用户明确点击「永久删除」后走受控 `fs:deletePermanently`。
 - 批量重命名只做 `fs.renameSync`，扩展名永不修改、重名绝不覆盖、非法名整批拒绝。
 - 自定义 `aura-file://` 协议只服务图片扩展名，非图片请求一律 403。
 - 配置文件（常驻标签 / 工具箱开关）均原子写入 + 损坏自动备份降级，坏文件不会导致应用打不开。

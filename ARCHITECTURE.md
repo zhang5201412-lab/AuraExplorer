@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.3.2 |
-| 最后更新 | 2026-12-10 |
+| 文档版本 | v1.4.0 |
+| 最后更新 | 2026-12-11 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
 ---
@@ -1101,6 +1101,87 @@ const left = state.x + w > maxX ? state.x - w : state.x   // 越界翻转
 
 渲染进程 `navigator.clipboard` 在窗口失焦时抛 `Document is not focused`（实测），
 统一走 `app:writeClipboard` → 主进程 `clipboard.writeText`。
+
+---
+
+## 20. 后台传输引擎（v1.4.0 / BUG-030）
+
+### 20.1 进程边界
+
+```text
+Renderer ──fs:copy/fs:move──▶ Main(transfer-service) ──workerData──▶ worker_threads
+    ▲                              │                                   │
+    └──fs:transferProgress/Done◀───┘◀───progress/done(postMessage)──────┘
+```
+
+- 主进程**只**创建 worker、广播进度、汇总结果；不再出现 `cpSync` / `renameSync` / `rmSync` 处理用户文件。
+- 工作线程脚本 `electron/workers/transfer-worker.ts` 独立构建为 `dist-electron/transfer-worker.js`，
+  随 `dist-electron/**/*` 一同进入 asar，不引入任何原生编译依赖。
+
+### 20.2 分块流式与跨盘语义
+
+- 固定 4MB `Buffer.allocUnsafe`，`fs.promises.open/read/write` 按 offset 顺序写，写满后 `handle.sync()`。
+- 同盘移动先走 `fs.promises.rename`（零字节搬运）；`EXDEV` 或权限异常自动降级。
+- 跨盘移动：复制时算源 SHA-256，写完读回目标再算一次，一致后才 `fs.promises.rm(源)`。
+  任一项失败只清理该项目标，其他项继续执行。
+
+### 20.3 取消与进度
+
+- 每个任务分配一段 `SharedArrayBuffer(Int32)`，worker 在每个分块边界 `Atomics.load`；
+  主进程 `fs:cancelTransfer` 只置 1，不强杀线程，由 worker 自行清理残缺目标后回报 `cancelled=true`。
+- worker 内 150ms 节流 `postMessage`，主进程用 `webContents.send` 广播给所有窗口。
+- 渲染进程 `useTransferProgress` 按「耗时 >300ms 或总量 >5MB」决定是否显示 `TransferProgressCard`；
+  小文件操作零打扰。浮窗固定在右下角，`pointer-events` 仅卡片本身，不阻挡列表点击。
+
+---
+
+## 21. 视口虚拟滚动与目录读取（v1.4.0 / BUG-031）
+
+### 21.1 列表 / 网格统一虚拟窗口
+
+- 滚动容器挂 `ResizeObserver` 测真实视口，`onScroll` 记录 `scrollTop`。
+- 详细信息行高固定 30px；网格按实测宽度反推列数 `floor((W+gap)/(cardMinWidth+gap))`，
+  再按连续 `iconSize` 推导行高，支持 32~256px 无级缩放。
+- 只渲染 `[可见起行-2, 可见末行+2]`，外层 spacer 撑出总高度，节点绝对定位。
+  1200 项目录实测 DOM 可拖拽项 20~40 个。
+- 切换目录 / 视图 / 图标尺寸时重置滚动位置，避免复用旧偏移。
+
+### 21.2 目录请求版本化
+
+- `useBrowser.loadPath` 为每次扫描分配递增 `seq`，先 `fs:cancelReadDir(prevSeq)` 再 `fs:readDir(path, seq)`。
+- 主进程 `beginReadDir` 用 `normalizePath(p)`（必须规范化，兼容用户输入的 `/`）登记版本；
+  `readDir` 在每次 await 后校验版本，失效立即抛 `StaleReadError`，handler 静默返回空数组，渲染层按 seq 丢弃。
+- `stat` 每批 64 个，批间 `setImmediate` 让出事件循环；**绝不递归统计子文件夹大小**
+  （递归统计只保留在属性弹窗 `fs:stat`）。
+
+### 21.3 缩略图防卡死
+
+- 切换目录调 `fs:clearThumbnailQueue`：队列代次 +1，唤醒所有 waiter 并返回 null，不积压到新目录。
+- 单图超时 1500ms；超过 64MB 的 PSD/PSB/视频直接跳过缩略图回退真实图标。
+- 并发上限 3，避免同时占用 Windows Shell 缩略图提供程序。
+- 删除前 `invalidateThumbnailsForPath` 清理该路径的 LRU / inflight / 图标缓存，降低 `EBUSY` 概率。
+
+---
+
+## 22. 回收站与永久删除兜底（v1.4.0 / BUG-032）
+
+```text
+fs:trash ──▶ 路径净化 + 清缓存 ──▶ shell.trashItem
+                                      │
+                          成功 ───────┴─────── 失败
+                            │                  │
+                       succeeded++      分类：占用/权限/不存在/不支持
+                                               │
+                                        unsupported ──▶ UI 中文二次确认
+                                                          │
+                                                   fs:deletePermanently
+                                                   fs.promises.rm(force)
+```
+
+- 路径净化统一 `path.win32.resolve(path.win32.normalize(p))`，盘符根保留尾部 `\`。
+- 多选逐项处理，成功数 / 失败原因分别汇总；`OperationResult` 新增 `succeeded` / `trashUnsupported`。
+- 常规删除 100% 优先回收站；永久删除只能由独立 IPC 在用户明确确认后触发。
+- `AURA_TEST_TRASH_UNSUPPORTED=1` 为自动化验证钩子，默认关闭，不影响生产行为。
 
 ---
 
