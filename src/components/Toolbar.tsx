@@ -19,12 +19,21 @@ import {
   Tags,
   Wand2,
 } from 'lucide-react'
-import { VIEW_MODES, type SortField, type SortDirection, type ViewMode } from '../types/models'
+import {
+  presetForSize,
+  sizeForPreset,
+  VIEW_MODES,
+  type SortField,
+  type SortDirection,
+  type ViewMode,
+} from '../types/models'
 
 interface Props {
   sortField: SortField
   sortDirection: SortDirection
   viewMode: ViewMode
+  /** 连续图标边长（32~256），用于「查看」菜单高亮与文案 */
+  iconSize: number
   hasSelection: boolean
   canPaste: boolean
   canCreate: boolean
@@ -61,6 +70,7 @@ export function Toolbar({
   sortField,
   sortDirection,
   viewMode,
+  iconSize,
   hasSelection,
   canPaste,
   canCreate,
@@ -87,7 +97,9 @@ export function Toolbar({
   onToggleTagsBar,
   onImageReplace,
 }: Props) {
-  const current = VIEW_MODES.find((v) => v.key === viewMode) ?? VIEW_MODES[3]
+  // 图标类视图按 iconSize 落档（连续尺寸 → 菜单高亮）
+  const activePreset = viewMode === 'details' ? 'details' : presetForSize(iconSize)
+  const current = VIEW_MODES.find((v) => v.key === activePreset) ?? VIEW_MODES[1]
 
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-aura-divider bg-aura-surface px-2">
@@ -187,7 +199,11 @@ export function Toolbar({
       <SortMenu field={sortField} direction={sortDirection} onSort={onSort} />
 
       {/* 查看 ▾ 下拉 */}
-      <ViewMenu value={viewMode} onChange={onViewMode} label={current.label} />
+      <ViewMenu
+        active={activePreset}
+        label={viewMode === 'details' ? '详细信息' : `${current.label} ${iconSize}px`}
+        onChange={onViewMode}
+      />
     </div>
   )
 }
@@ -302,13 +318,14 @@ function SortMenu({
 /* ---------------- 查看菜单（5 种视图） ---------------- */
 
 function ViewMenu({
-  value,
-  onChange,
+  active,
   label,
+  onChange,
 }: {
-  value: ViewMode
-  onChange: (v: ViewMode) => void
+  /** 当前高亮的档位（按 iconSize 区间推导） */
+  active: ViewMode
   label: string
+  onChange: (v: ViewMode) => void
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -343,25 +360,40 @@ function ViewMenu({
           aria-label="查看"
           className="absolute right-0 top-[34px] z-50 w-[190px] overflow-hidden rounded-fluent-lg border border-aura-border bg-white py-1 shadow-fluent-pop animate-menu-in"
         >
-          {VIEW_MODES.map((m) => (
-            <button
-              key={m.key}
-              type="button"
-              role="menuitemradio"
-              aria-checked={value === m.key}
-              onClick={() => {
-                onChange(m.key)
-                setOpen(false)
-              }}
-              className="flex h-8 w-full items-center gap-2 px-3 text-left text-[12.5px] text-aura-text fluent-transition hover:bg-aura-hover"
-            >
-              <span className="flex w-3 shrink-0 justify-center">
-                {value === m.key ? <Check size={12} /> : null}
-              </span>
-              <ViewGlyph mode={m.key} />
-              <span>{m.label}</span>
-            </button>
-          ))}
+          {VIEW_MODES.map((m) => {
+            const on = active === m.key
+            // 图标档位右侧标注对应像素，便于理解「同一档位可连续微调」
+            const hint =
+              m.key === 'details' ? '' : `${sizeForPreset(m.key as Exclude<ViewMode, 'details'>)}px`
+            return (
+              <button
+                key={m.key}
+                type="button"
+                role="menuitemradio"
+                aria-checked={on}
+                onClick={() => {
+                  onChange(m.key)
+                  setOpen(false)
+                }}
+                className={[
+                  'flex h-8 w-full items-center gap-2 px-3 text-left text-[12.5px] fluent-transition hover:bg-aura-hover',
+                  on ? 'bg-aura-active/60 font-medium text-aura-text' : 'text-aura-text',
+                ].join(' ')}
+              >
+                <span className="flex w-3 shrink-0 justify-center">
+                  {on ? <Check size={12} /> : null}
+                </span>
+                <ViewGlyph mode={m.key} />
+                <span className="flex-1">{m.label}</span>
+                {hint && <span className="text-[10.5px] text-aura-text-3">{hint}</span>}
+              </button>
+            )
+          })}
+
+          {/* 提示：Ctrl+滚轮可无级缩放 */}
+          <div className="mt-1 border-t border-aura-divider px-3 py-1.5 text-[10.5px] leading-relaxed text-aura-text-3">
+            按住 Ctrl + 滚轮可无级缩放图标
+          </div>
         </div>
       )}
     </div>

@@ -86,6 +86,11 @@ function createMainWindow(): void {
     },
   })
 
+  // 关闭 Chromium 窗口级视觉缩放（Ctrl+滚轮只缩放图标，不缩放整个界面）
+  mainWindow.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {
+    /* 旧版 Electron 不支持时忽略 */
+  })
+
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
   })

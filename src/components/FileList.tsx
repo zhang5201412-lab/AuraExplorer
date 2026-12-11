@@ -1,7 +1,12 @@
 import { memo, useCallback, useMemo, useRef } from 'react'
 import { AlertCircle, FolderOpen, Loader2, SearchX, ShieldAlert } from 'lucide-react'
 import type { FileEntry } from '../types/ipc'
-import { viewMeta, type SortField, type ViewMode } from '../types/models'
+import {
+  CARD_PADDING_X,
+  nameLineClamp,
+  type SortField,
+  type ViewMode,
+} from '../types/models'
 import { describeType, formatDate, formatSize, isImage } from '../lib/format'
 import { FluentFileIcon } from './FluentIcons'
 import Thumbnail from './Thumbnail'
@@ -12,6 +17,8 @@ export interface FileListProps {
   loading: boolean
   error: string | null
   viewMode: ViewMode
+  /** 连续图标边长（32~256）；details 模式忽略 */
+  iconSize: number
   sortField: SortField
   selected: Set<string>
   renamingPath: string | null
@@ -30,8 +37,10 @@ export interface FileListProps {
 /**
  * 文件列表 / 网格。
  *
- * 性能（BUG-017）：行与卡片拆成 memo 组件，props 只含必要标量与稳定回调，
- * 选中单个文件时只有那一项重渲染，其余上百个节点被 memo 跳过。
+ * 性能（BUG-017）：行与卡片拆成 memo 组件，选中单个文件时只有那一项重渲染。
+ * 缩放（BUG-023）：Ctrl+滚轮只改 CSS 尺寸，缩略图固定复用 256px 缓存，
+ * 不会向主进程重复请求图片。
+ * 长文件名（BUG-024）：卡片宽度随 iconSize 联动，选中态取消行数截断。
  */
 export function FileList(props: FileListProps) {
   const {
@@ -39,6 +48,7 @@ export function FileList(props: FileListProps) {
     loading,
     error,
     viewMode,
+    iconSize,
     sortField,
     selected,
     renamingPath,
@@ -102,8 +112,6 @@ export function FileList(props: FileListProps) {
     )
   }
 
-  const meta = viewMeta(viewMode)
-
   if (viewMode === 'details') {
     return (
       <div
@@ -141,26 +149,27 @@ export function FileList(props: FileListProps) {
     )
   }
 
-  // 图标类视图（extraLarge / large / medium / small）
+  // 图标类视图：卡片最小宽度随 iconSize 联动（BUG-024）
+  const cardMinWidth = iconSize + CARD_PADDING_X
+  const compact = iconSize <= 48
+
   return (
     <div
       ref={listRef}
-      className={[
-        'flex-1 overflow-auto bg-white',
-        viewMode === 'small' ? 'p-2' : 'p-4',
-      ].join(' ')}
+      className={['flex-1 overflow-auto bg-white', compact ? 'p-2' : 'p-4'].join(' ')}
       onMouseDown={handleBlankMouseDown}
       onContextMenu={(e) => onBlankContextMenu(e)}
     >
       <div
-        className={viewMode === 'small' ? 'grid gap-0.5' : 'grid gap-1.5'}
-        style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${meta.minCol}px, 1fr))` }}
+        className={compact ? 'grid gap-0.5' : 'grid gap-1.5'}
+        style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${cardMinWidth}px, 1fr))` }}
       >
         {entries.map((entry) => (
           <FileCard
             key={entry.path}
             entry={entry}
-            viewMode={viewMode}
+            iconSize={iconSize}
+            compact={compact}
             isSelected={selected.has(entry.path)}
             isRenaming={renamingPath === entry.path}
             onOpen={onOpen}
@@ -189,8 +198,7 @@ interface ItemProps {
 }
 
 /** Win11 冰蓝选中态（BUG-021） */
-const SELECTED_CLS =
-  'bg-aura-select ring-1 ring-inset ring-aura-select-border'
+const SELECTED_CLS = 'bg-aura-select ring-1 ring-inset ring-aura-select-border'
 const HOVER_CLS = 'hover:bg-aura-hover-soft'
 
 const FileRow = memo(function FileRow({
@@ -251,7 +259,8 @@ const FileRow = memo(function FileRow({
 
 const FileCard = memo(function FileCard({
   entry,
-  viewMode,
+  iconSize,
+  compact,
   isSelected,
   isRenaming,
   onOpen,
@@ -259,11 +268,21 @@ const FileCard = memo(function FileCard({
   onContextMenu,
   onRenameCommit,
   onRenameCancel,
-}: ItemProps & { viewMode: ViewMode }) {
-  const meta = viewMeta(viewMode)
-  const compact = viewMode === 'small'
+}: ItemProps & { iconSize: number; compact: boolean }) {
   const showThumb = !entry.isDirectory && isImage(entry.ext)
-  const iconSize = compact ? 32 : Math.round(meta.iconSize * (viewMode === 'medium' ? 1 : 1))
+
+  // 选中态取消截断，完整显示 100% 文件名（BUG-024）
+  const lines = isSelected ? 0 : nameLineClamp(iconSize)
+
+  const nameStyle =
+    compact || lines === 0
+      ? undefined
+      : {
+          display: '-webkit-box',
+          WebkitLineClamp: lines,
+          WebkitBoxOrient: 'vertical' as const,
+          overflow: 'hidden',
+        }
 
   return (
     <div
@@ -283,20 +302,18 @@ const FileCard = memo(function FileCard({
         isSelected ? SELECTED_CLS : HOVER_CLS,
       ].join(' ')}
     >
-      {/* 图标 / 缩略图 */}
+      {/* 图标 / 缩略图：尺寸纯 CSS 变化，缩略图固定复用 256px 缓存 */}
       <div
-        className={[
-          'flex shrink-0 items-center justify-center overflow-hidden',
-          compact ? 'h-8 w-8' : '',
-        ].join(' ')}
-        style={compact ? undefined : { width: meta.iconSize, height: meta.iconSize }}
+        className="flex shrink-0 items-center justify-center overflow-hidden"
+        style={{ width: iconSize, height: iconSize }}
       >
         {showThumb ? (
           <Thumbnail
             path={entry.path}
             name={entry.name}
-            size={meta.iconSize}
-            rounded={viewMode !== 'extraLarge'}
+            size={iconSize}
+            bucket={256}
+            rounded={iconSize < 160}
           />
         ) : (
           <FluentFileIcon
@@ -322,20 +339,12 @@ const FileCard = memo(function FileCard({
             'text-aura-text',
             compact
               ? 'min-w-0 flex-1 truncate text-[11.5px]'
-              : 'w-full break-all text-center leading-tight',
-            !compact && viewMode === 'extraLarge' ? 'text-[12px]' : '',
-            !compact && viewMode !== 'extraLarge' ? 'text-[11.5px]' : '',
+              : 'w-full break-words text-center leading-tight',
+            !compact && iconSize >= 160 ? 'text-[12px]' : '',
+            !compact && iconSize < 160 ? 'text-[11.5px]' : '',
+            !compact && lines === 0 ? 'whitespace-normal' : '',
           ].join(' ')}
-          style={
-            compact
-              ? undefined
-              : {
-                  display: '-webkit-box',
-                  WebkitLineClamp: meta.lines,
-                  WebkitBoxOrient: 'vertical' as const,
-                  overflow: 'hidden',
-                }
-          }
+          style={nameStyle}
           title={entry.name}
         >
           {entry.name}

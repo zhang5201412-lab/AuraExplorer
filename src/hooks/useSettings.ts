@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  clampIconSize,
   DEFAULT_SETTINGS,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
@@ -37,6 +38,7 @@ export function useSettings() {
           version: DEFAULT_SETTINGS.version,
           // 容错：非法值回退默认
           sidebarWidth: clampSidebar(saved.sidebarWidth ?? DEFAULT_SETTINGS.sidebarWidth!),
+          iconSize: clampIconSize(saved.iconSize ?? DEFAULT_SETTINGS.iconSize!),
         })
       }
       loadedRef.current = true
@@ -47,20 +49,20 @@ export function useSettings() {
     }
   }, [])
 
-  /** 写盘（节流：拖拽调宽时避免每像素一次 IPC） */
+  /** 写盘（防抖：拖拽调宽/滚轮缩放时避免高频 IPC） */
   const saveTimer = useRef<number | null>(null)
-  const flush = useCallback((next: AppSettings) => {
+  const flush = useCallback((next: AppSettings, delay = 200) => {
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current)
     saveTimer.current = window.setTimeout(() => {
       void window.aura.store.write(STORE_KEY, next)
-    }, 200)
+    }, delay)
   }, [])
 
   const patch = useCallback(
-    (delta: Partial<AppSettings>) => {
+    (delta: Partial<AppSettings>, delay = 200) => {
       setSettings((prev) => {
         const next = { ...prev, ...delta }
-        flush(next)
+        flush(next, delay)
         return next
       })
     },
@@ -68,6 +70,16 @@ export function useSettings() {
   )
 
   const setViewMode = useCallback((viewMode: ViewMode) => patch({ viewMode }), [patch])
+
+  /** Ctrl+滚轮缩放：只改 iconSize，落盘 300ms 防抖（BUG-023） */
+  const setIconSize = useCallback(
+    (iconSize: number) => {
+      const size = clampIconSize(iconSize)
+      patch({ iconSize: size }, 300)
+      return size
+    },
+    [patch],
+  )
   const setSidebarWidth = useCallback(
     (w: number) => patch({ sidebarWidth: clampSidebar(w) }),
     [patch],
@@ -91,7 +103,7 @@ export function useSettings() {
     [],
   )
 
-  return { settings, ready, patch, setViewMode, setSidebarWidth, toggleSidebar, toggleTagsBar }
+  return { settings, ready, patch, setViewMode, setIconSize, setSidebarWidth, toggleSidebar, toggleTagsBar }
 }
 
 export function clampSidebar(w: number): number {

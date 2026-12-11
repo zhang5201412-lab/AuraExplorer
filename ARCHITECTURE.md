@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.2.0 |
+| 文档版本 | v1.2.1 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -842,6 +842,70 @@ IPC：`toolbox:launchImageReplace(folderPath)`，统一 `IpcResult` 包络。
 `TOOL_REGISTRY` 第 4 项：`id: 'imageReplace'`，`tag: '原生'`，`hasToolbarEntry: true`。
 `ToolRunContext.launchImageReplace(currentDir)` 由 App 注入，`currentDir === ''`（此电脑）
 时传空串 → 服务层判定不传参数。
+
+---
+
+## 16. 连续图标缩放与长文件名布局（v1.2.1）
+
+### 16.1 为什么用连续 iconSize 而不是枚举
+
+枚举（`small/medium/large`）无法表达"无级"体验，也无法让菜单与真实尺寸保持一致。
+v1.2.1 引入 `iconSize: 32~256` 作为唯一事实来源，`ViewMode` 退化为「区间标签」：
+
+```
+presetForSize(size):  <55 → small | 55~94 → medium | 95~159 → large | ≥160 → extraLarge
+sizeForPreset(key):   small 40 | medium 68 | large 116 | extraLarge 200
+```
+
+- 菜单高亮 = `presetForSize(iconSize)`，点菜单 = `sizeForPreset(key)` 回写 `iconSize`。
+- `details` 不参与尺寸体系，切换时不改 `iconSize`（保留上次图标尺寸，方便切回）。
+
+### 16.2 Ctrl+滚轮链路
+
+```
+<main ref={attachMain}>            ← 回调 ref：加载态/空态换节点也能重新绑定
+   └─ wheel (passive:false)
+        if (!ctrlKey) return
+        preventDefault()            ← 阻止 Chromium 整页视觉缩放
+        direction = deltaY < 0 ? +1 : -1
+        ctrlWheelRef.current(dir)   ← 总是调用最新处理函数，避免重绑
+             ↓
+        zoomRef.current.size += dir * 14   ← 立即写回，同帧多事件可累积
+        clamp(32..256)
+        setIconSize(size)  (300ms 防抖落盘)
+        setViewMode(presetForSize(size))
+```
+
+**两个坑（已修）**：
+
+1. 监听最初挂在 `FileList` 的滚动容器上 —— 加载态返回的是 `StateBox`（另一个节点），
+   `useEffect([onCtrlWheel])` 不会因节点替换而重跑，监听永久失效。改用回调 ref。
+2. 同一帧内连发多个 `wheel`，若从闭包读 `iconSize` 会全部基于旧值计算（等于只缩放一次）。
+   改 `zoomRef` 立即写回。
+
+**双保险**：主进程 `webContents.setVisualZoomLevelLimits(1, 1)`，
+即使渲染进程漏拦也不会把工具栏一起放大。
+
+### 16.3 60fps：缩放期间不动主进程
+
+- `Thumbnail` 新增 `bucket` 属性；图标视图固定传 `256`。
+  若沿用「按显示尺寸取档（128/256/384）」，每跨一档就会触发一次 `aura-file://` 请求 + 主进程解码，
+  缩放必然掉帧。
+- 缩放只改 CSS：图标容器 `width/height`、网格 `minmax`。
+- `iconSize` 落盘 300ms 防抖，滚动过程最多一次 IPC。
+
+### 16.4 长文件名布局（BUG-024）
+
+| iconSize | 卡片最小宽度 | 未选中行数 | 选中 |
+| --- | --- | --- | --- |
+| ≤48（小） | size+32 | 1（紧凑行内省略） | 单行省略 |
+| 55~94（中） | size+32 | 2 | **不截断** |
+| 95~159（大） | size+32 | 3 | **不截断** |
+| ≥160（超大） | size+32 | **5** | **不截断** |
+
+- `break-words` + `text-center` 保证中英文混排整齐换行、不撑破卡片。
+- 选中态 `-webkit-line-clamp: none` + `overflow: visible`，卡片自然向下伸展。
+- 悬停 `title` 始终提供完整名称。
 
 ---
 

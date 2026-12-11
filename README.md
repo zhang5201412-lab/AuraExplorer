@@ -26,8 +26,8 @@
 
 | 产物 | 路径 | 说明 |
 | --- | --- | --- |
-| **便携版** | `release/AuraExplorer-1.2.0-portable.exe` | **双击即用，免安装**（80 MB） |
-| 安装包 | `release/AuraExplorer-1.2.0-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
+| **便携版** | `release/AuraExplorer-1.2.1-portable.exe` | **双击即用，免安装**（80 MB） |
+| 安装包 | `release/AuraExplorer-1.2.1-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
 | 解包版 | `release/win-unpacked/AuraExplorer.exe` | 绿色目录版，可直接运行（181 MB） |
 
 > 首次运行若被 SmartScreen 拦截：点「更多信息」→「仍要运行」（本版未做代码签名）。
@@ -105,7 +105,7 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 
 ---
 
-## 已验证状态（v1.2.0）
+## 已验证状态（v1.2.1）
 
 | 里程碑 | 验收项 | 结果 |
 | --- | --- | --- |
@@ -145,6 +145,10 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 | v1.2.0 | 净图替换 开发模式拉起 | ✅ 70.4ms，`withFolder=true` |
 | v1.2.0 | 净图替换 生产模式拉起 | ✅ `resources\tools\ImageReplace.exe "…\文件夹"` |
 | v1.2.0 | 净图替换 自动扫描 | ✅ 窗口显示目标路径 + 结果 200 张 |
+| v1.2.1 | Ctrl+滚轮缩放 | ✅ 32→256px 无级，步进 14px，界面不被缩放 |
+| v1.2.1 | 跨视图缩放 | ✅ 缩到底→详细信息；向上滚→小图标 |
+| v1.2.1 | 图标尺寸记忆 | ✅ `iconSize` 持久化，重启恢复 |
+| v1.2.1 | 超长文件名 | ✅ 超大 5 行全显；选中态 100% 完整 |
 
 ---
 
@@ -161,6 +165,11 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 | 状态栏 | 底部 | 项目数、总大小、选中信息、当前视图名 |
 
 **视图切换**：命令栏右侧「查看 ▾」，选择后自动记住，下次启动沿用。
+
+**Ctrl + 滚轮缩放**（v1.2.1）：在文件区按住 `Ctrl` 滚动，图标 **32~256px 无级缩放**（每步 14px）。
+- 从「小图标」一路放大到「超大图标」，工具栏与文字**不会**被一起放大；
+- 缩到最小继续向下滚 → 自动切回「详细信息」；在「详细信息」向上滚 → 切回小图标；
+- 尺寸会被记住，重启沿用。
 
 **快捷标签栏**
 - 点工具栏「标签」按钮可收起/展开；
@@ -331,8 +340,8 @@ npm run dist
 
 | 产物 | 路径 | 大小 |
 | --- | --- | --- |
-| 便携版（双击即用） | `release/AuraExplorer-1.2.0-portable.exe` | 80 MB |
-| NSIS 安装包 | `release/AuraExplorer-1.2.0-setup.exe` | 81 MB |
+| 便携版（双击即用） | `release/AuraExplorer-1.2.1-portable.exe` | 80 MB |
+| NSIS 安装包 | `release/AuraExplorer-1.2.1-setup.exe` | 81 MB |
 | 解包目录 | `release/win-unpacked/AuraExplorer.exe` | 181 MB |
 
 安装包支持自定义安装路径，**不请求管理员权限**，不写入系统目录。

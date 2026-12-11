@@ -1,5 +1,5 @@
 import type { FileEntry } from '../types/ipc'
-import { viewMeta, type ViewMode } from '../types/models'
+import { viewModeLabel, type ViewMode } from '../types/models'
 import { formatSize } from '../lib/format'
 
 /** 底部状态栏：项目总数 / 选中数 / 选中总大小 */
@@ -9,6 +9,7 @@ export function StatusBar({
   selectedCount,
   selectedEntries,
   viewMode,
+  iconSize,
   error,
 }: {
   total: number
@@ -16,6 +17,7 @@ export function StatusBar({
   selectedCount: number
   selectedEntries: FileEntry[]
   viewMode: ViewMode
+  iconSize: number
   error: string | null
 }) {
   const selectedSize = selectedEntries.reduce((sum, e) => sum + (e.isDirectory ? 0 : e.size), 0)
@@ -45,7 +47,7 @@ export function StatusBar({
       </div>
 
       <div className="flex items-center gap-3">
-        <span>{viewMeta(viewMode).label}</span>
+        <span>{viewModeLabel(viewMode, iconSize)}</span>
       </div>
     </div>
   )

@@ -37,7 +37,14 @@ import ToolboxPanel from './features/toolbox/ToolboxPanel'
 import BatchRenameDialog from './features/toolbox/BatchRenameDialog'
 import { type ToolDef, type ToolRunContext, getTool } from './features/toolbox/tool-registry'
 import { useToolbox } from './features/toolbox/useToolbox'
-import type { ViewMode } from './types/models'
+import {
+  ICON_SIZE_MIN,
+  ICON_SIZE_STEP,
+  clampIconSize,
+  presetForSize,
+  sizeForPreset,
+  type ViewMode,
+} from './types/models'
 
 /**
  * 应用壳（M3）：Win11 Fluent 布局 + 自定义常驻文件夹标签
@@ -50,9 +57,101 @@ export default function App() {
 
   const browser = useBrowser(showHidden)
   const actions = useFileActions()
-  const { settings, setViewMode, patch: patchSettings, toggleSidebar, toggleTagsBar } = useSettings()
+  const { settings, setViewMode, setIconSize, patch: patchSettings, toggleSidebar, toggleTagsBar } =
+    useSettings()
   /** 拖拽中的临时宽度（松手才落盘） */
   const [liveSidebarWidth, setLiveSidebarWidth] = useState<number | null>(null)
+
+  /** 当前视图模式与连续图标尺寸（持久化在 settings，v1.2.1） */
+  const viewMode: ViewMode = settings.viewMode ?? 'large'
+  const iconSize = settings.iconSize ?? 116
+
+  /**
+   * 缩放状态镜像：同一帧内可能连续收到多个 wheel 事件，
+   * 若从闭包读 iconSize，多个事件会全部基于旧值计算（等于只生效一次）。
+   * 用 ref 立即写回，保证连续缩放真正累积。
+   */
+  const zoomRef = useRef<{ size: number; mode: ViewMode }>({ size: iconSize, mode: viewMode })
+  zoomRef.current.size = iconSize
+  zoomRef.current.mode = viewMode
+
+  /** 「查看」菜单点档位：图标档同时更新 iconSize，details 保留上次尺寸 */
+  const changeViewMode = useCallback(
+    (mode: ViewMode) => {
+      if (mode === 'details') {
+        setViewMode('details')
+        return
+      }
+      const size = sizeForPreset(mode)
+      zoomRef.current = { size, mode }
+      setIconSize(size)
+      setViewMode(mode)
+    },
+    [setViewMode, setIconSize],
+  )
+
+  /**
+   * Ctrl+滚轮无级缩放（BUG-023）。
+   * - details 态向上滚 → 无缝切入小图标视图
+   * - 图标态缩到下限继续向下滚 → 无缝切回详细信息
+   */
+  const handleCtrlWheel = useCallback(
+    (direction: 1 | -1) => {
+      const cur = zoomRef.current
+
+      if (cur.mode === 'details') {
+        if (direction === 1) {
+          const size = sizeForPreset('small')
+          const mode = presetForSize(size)
+          zoomRef.current = { size, mode }
+          setIconSize(size)
+          setViewMode(mode)
+        }
+        return
+      }
+
+      const raw = cur.size + direction * ICON_SIZE_STEP
+      if (raw < ICON_SIZE_MIN && direction === -1) {
+        zoomRef.current = { size: ICON_SIZE_MIN, mode: 'details' }
+        setIconSize(ICON_SIZE_MIN)
+        setViewMode('details')
+        return
+      }
+
+      const size = clampIconSize(raw)
+      const mode = presetForSize(size)
+      zoomRef.current = { size, mode }
+      setIconSize(size)
+      setViewMode(mode)
+    },
+    [setIconSize, setViewMode],
+  )
+
+  /** 滚轮处理函数最新引用（避免每次尺寸变化都重绑监听） */
+  const ctrlWheelRef = useRef(handleCtrlWheel)
+  ctrlWheelRef.current = handleCtrlWheel
+
+  /**
+   * 把 Ctrl+滚轮监听绑到主内容区（BUG-023）。
+   * 必须 passive:false 才能 preventDefault，阻止 Chromium 整页视觉缩放。
+   * 用回调 ref 而非 useEffect：加载态/空态会替换根节点，只有回调 ref 能重新绑定。
+   */
+  const wheelCleanupRef = useRef<(() => void) | null>(null)
+  const attachMain = useCallback((node: HTMLDivElement | null) => {
+    wheelCleanupRef.current?.()
+    wheelCleanupRef.current = null
+    if (!node) return
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.deltaY === 0) return
+      ctrlWheelRef.current(e.deltaY < 0 ? 1 : -1)
+    }
+    node.addEventListener('wheel', onWheel, { passive: false })
+    wheelCleanupRef.current = () => node.removeEventListener('wheel', onWheel)
+  }, [])
+
 
   const [knownFolders, setKnownFolders] = useState<KnownFolder[]>([])
   const [drives, setDrives] = useState<DriveInfo[]>([])
@@ -671,7 +770,8 @@ export default function App() {
       <Toolbar
         sortField={active.sortField}
         sortDirection={active.sortDirection}
-        viewMode={settings.viewMode ?? 'large'}
+        viewMode={viewMode}
+        iconSize={iconSize}
         hasSelection={selectedEntries.length > 0}
         canPaste={actions.hasClipboard && !!active.path}
         canCreate={!!active.path}
@@ -685,7 +785,7 @@ export default function App() {
         onPaste={() => void actions.paste(active.path).then((ok) => ok && void browser.reload())}
         onDelete={requestDelete}
         onSort={(f: SortField) => browser.setSort(f)}
-        onViewMode={setViewMode as (v: ViewMode) => void}
+        onViewMode={changeViewMode}
         collageImageCount={collageImages.length}
         onCollage={openCollage}
         showCollageEntry={toolbox.isEnabled('collage')}
@@ -752,7 +852,7 @@ export default function App() {
           </>
         )}
 
-        <main className="flex min-w-0 flex-1 flex-col bg-white">
+        <main ref={attachMain} className="flex min-w-0 flex-1 flex-col bg-white">
           {showThisPC ? (
             <ThisPCView drives={drives} onOpen={(p) => void browser.navigate(p)} />
           ) : (
@@ -760,7 +860,8 @@ export default function App() {
               entries={visibleEntries}
               loading={active.loading}
               error={active.error}
-              viewMode={settings.viewMode ?? 'large'}
+              viewMode={viewMode}
+              iconSize={iconSize}
               sortField={active.sortField}
               selected={active.selected}
               renamingPath={active.renamingPath}
@@ -781,7 +882,8 @@ export default function App() {
             totalSize={totalSize}
             selectedCount={selectedEntries.length}
             selectedEntries={selectedEntries}
-            viewMode={settings.viewMode ?? 'large'}
+            viewMode={viewMode}
+            iconSize={iconSize}
             error={active.error}
           />
         </main>

@@ -11,19 +11,26 @@ export function Thumbnail({
   path,
   name,
   size = 128,
+  bucket: fixedBucket,
   rounded = true,
 }: {
   path: string
   name: string
-  /** 显示边长，用于向上取合适的缩略图档位 */
+  /** 显示边长（仅影响布局，不影响是否重新请求） */
   size?: number
+  /**
+   * 固定的缩略图请求档位（v1.2.1）。
+   * Ctrl+滚轮连续缩放时必须传固定值（如 256），
+   * 否则档位变化会触发新的主进程请求，破坏 60fps（BUG-023）。
+   */
+  bucket?: number
   rounded?: boolean
 }) {
   const [url, setUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
 
-  // 向上取档：128 / 256 / 384，避免为 96px 显示去解码 512px 的图
-  const bucket = size <= 128 ? 128 : size <= 256 ? 256 : 384
+  // 未指定固定档位时向上取档：128 / 256 / 384，避免为 96px 显示去解码 512px 的图
+  const bucket = fixedBucket ?? (size <= 128 ? 128 : size <= 256 ? 256 : 384)
 
   useEffect(() => {
     let alive = true
