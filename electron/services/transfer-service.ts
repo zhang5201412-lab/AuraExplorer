@@ -113,18 +113,30 @@ export function cancelTransfer(jobId?: string): boolean {
   return true
 }
 
-/** 应用退出前取消全部任务，避免残留 worker */
+/**
+ * 应用退出前取消全部任务，避免残留 worker（v1.4.1 加固）。
+ *
+ * 退出路径上绝不能因为某个 worker 卡在磁盘 IO 而挂住进程：
+ * 每个 worker 的 terminate 都加 800ms 上限，超时直接放弃等待，
+ * 由 main.ts 的看门狗做最终兜底。
+ */
 export async function cancelAllTransfers(): Promise<void> {
   const jobs = [...activeJobs.values()]
+  activeJobs.clear()
   for (const job of jobs) Atomics.store(job.cancelFlag, 0, 1)
   await Promise.all(
     jobs.map(async (job) => {
       try {
-        await job.worker.terminate()
+        await Promise.race([
+          job.worker.terminate(),
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 800)
+            if (typeof timer.unref === 'function') timer.unref()
+          }),
+        ])
       } catch {
         /* 退出阶段不阻塞 */
       }
     }),
   )
-  activeJobs.clear()
 }

@@ -1,6 +1,6 @@
 {
   "name": "auraexplorer",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "description": "AuraExplorer（极光资源管理器）- 颜值与效率拉满的下一代桌面资源管理器",
   "author": {
@@ -60,6 +60,7 @@
     ],
     "win": {
       "icon": "build/icon.ico",
+      "executableName": "AuraExplorer",
       "target": [
         {
           "target": "nsis",
@@ -82,7 +83,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "AuraExplorer",
-      "artifactName": "AuraExplorer-${version}-setup.${ext}",
+      "include": "installer.nsh",
+      "artifactName": "Setup-AuraExplorer-${version}.${ext}",
       "deleteAppDataOnUninstall": false
     },
     "portable": {

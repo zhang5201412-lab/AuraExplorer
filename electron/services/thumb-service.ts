@@ -140,6 +140,8 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
         resolve(null)
       }
     }, ms)
+    // v1.4.1：超时定时器不得拖住主进程退出
+    timer.unref?.()
     p.then(
       (v) => {
         if (done) return

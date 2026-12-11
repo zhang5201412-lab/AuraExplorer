@@ -84,6 +84,8 @@ function scanHiddenNames(dir: string): Promise<Set<string>> {
       }
       resolve(new Set())
     }, 300)
+    // v1.4.1：兜底定时器不得拖住主进程退出
+    timer.unref?.()
     child.on('exit', () => clearTimeout(timer))
   })
 }

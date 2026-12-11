@@ -8,6 +8,7 @@ import { registerStoreHandlers } from './ipc-main/store-handlers'
 import { registerToolboxHandlers } from './ipc-main/toolbox-handlers'
 import { registerFileSchemePrivileged, registerFileProtocol } from './services/file-protocol'
 import { cancelAllTransfers } from './services/transfer-service'
+import { clearThumbnailQueue } from './services/thumb-service'
 
 /** 开发模式下由 scripts/dev.mjs 注入 Vite dev server 地址 */
 const DEV_SERVER_URL = process.env.AURA_DEV_SERVER_URL
@@ -191,9 +192,34 @@ if (!gotLock) {
     })
   })
 
-  // 退出前取消后台传输并清理残缺目标，绝不遗留 worker 进程
-  app.on('before-quit', () => {
+  // 退出流程加固（v1.4.1 / BUG-033）
+  // 目标：关闭窗口后进程必须真正结束，绝不留下后台 worker / 定时器 / 子进程残留，
+  // 否则安装程序会检测到「主程序仍在运行」而无法覆盖安装。
+  let shuttingDown = false
+
+  app.on('before-quit', (event) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    event.preventDefault()
+    trace('before-quit → shutdown')
+
+    // 硬超时兜底：任何后台任务卡住都不能阻止进程退出
+    const watchdog = setTimeout(() => {
+      trace('shutdown watchdog fired → force exit')
+      app.exit(0)
+    }, 1500)
+    if (typeof watchdog.unref === 'function') watchdog.unref()
+
+    // 1) 立即作废缩略图队列（排队任务不再触碰 Shell）
+    clearThumbnailQueue()
+    // 2) 通知传输 worker 清理残缺目标后终止线程
     void cancelAllTransfers()
+      .catch(() => undefined)
+      .then(() => {
+        clearTimeout(watchdog)
+        trace('shutdown complete → exit')
+        app.exit(0)
+      })
   })
 
   app.on('window-all-closed', () => {
