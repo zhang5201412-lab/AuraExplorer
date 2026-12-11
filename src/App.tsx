@@ -28,6 +28,7 @@ import type { DriveInfo, FileEntry, KnownFolder } from './types/ipc'
 import { VIEW_MODES, type PinnedTab, type SortField } from './types/models'
 import { useBrowser } from './hooks/useBrowser'
 import { useFileActions } from './hooks/useFileActions'
+import { useTransferProgress } from './hooks/useTransferProgress'
 import { usePinnedTabs } from './hooks/usePinnedTabs'
 import TitleBar from './components/TitleBar'
 import Sidebar from './components/Sidebar'
@@ -43,6 +44,7 @@ import ContextMenu, {
 } from './components/ContextMenu'
 import ConfirmDialog, { type ConfirmState } from './components/ConfirmDialog'
 import ToastStack from './components/ToastStack'
+import TransferProgressCard from './components/TransferProgressCard'
 import PinDialog, { type PinDialogState } from './components/PinDialog'
 import QuickTagsBar from './components/QuickTagsBar'
 import SidebarResizer from './components/SidebarResizer'
@@ -75,6 +77,7 @@ export default function App() {
 
   const browser = useBrowser(showHidden)
   const actions = useFileActions()
+  const transfer = useTransferProgress()
   const { settings, setViewMode, setIconSize, patch: patchSettings, toggleSidebar, toggleTagsBar } =
     useSettings()
   /** 拖拽中的临时宽度（松手才落盘） */
@@ -254,8 +257,26 @@ export default function App() {
       confirmLabel: '移至回收站',
       danger: true,
       onConfirm: () => {
-        void actions.trash(targets.map((t) => t.path)).then((ok) => {
-          if (ok) {
+        void actions.trash(targets.map((t) => t.path)).then((outcome) => {
+          if (outcome.unsupported.length > 0) {
+            // 分区不支持回收站：仅在用户明确确认后走受控永久删除
+            setConfirm({
+              title: '回收站不可用',
+              message: '当前磁盘不支持移至回收站，是否改为永久删除？（删除后无法恢复）',
+              confirmLabel: '永久删除',
+              danger: true,
+              onConfirm: () => {
+                void actions.deletePermanently(outcome.unsupported).then((ok) => {
+                  if (ok) {
+                    browser.clearSelection()
+                    void browser.reload()
+                  }
+                })
+              },
+            })
+            return
+          }
+          if (outcome.succeeded > 0) {
             browser.clearSelection()
             void browser.reload()
           }
@@ -1342,6 +1363,7 @@ export default function App() {
         }}
         onClose={() => setToolboxOpen(false)}
       />
+      <TransferProgressCard progress={transfer.visible ? transfer.progress : null} onCancel={() => void transfer.cancel()} />
       <ToastStack toasts={actions.toasts} onDismiss={actions.dismissToast} />
     </div>
   )

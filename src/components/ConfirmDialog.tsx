@@ -19,8 +19,9 @@ export function ConfirmDialog({ state, onClose }: { state: ConfirmState | null; 
         onClose()
       } else if (e.key === 'Enter') {
         e.preventDefault()
-        state.onConfirm()
+        // 先关闭再由回调决定下一步：允许 onConfirm 里连开二次确认弹窗
         onClose()
+        state.onConfirm()
       }
     }
     document.addEventListener('keydown', onKey, true)
@@ -73,8 +74,8 @@ export function ConfirmDialog({ state, onClose }: { state: ConfirmState | null; 
             type="button"
             autoFocus
             onClick={() => {
-              state.onConfirm()
               onClose()
+              state.onConfirm()
             }}
             className={[
               'h-8 rounded-fluent px-4 text-[12.5px] font-medium text-white fluent-transition',

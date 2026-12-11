@@ -21,12 +21,14 @@ const DEFAULT_SIZE = 256
 const MAX_SIZE = 512
 /** 缩略图 LRU 上限（v1.3.0 从 200 提到 300） */
 const THUMB_CACHE_LIMIT = 300
-/** 同时进行的原生解码数（性能红线） */
-const MAX_CONCURRENT = 4
-/** 系统缩略图提供程序偶尔卡住，超时后回退 */
-const THUMB_TIMEOUT = 2500
+/** 同时进行的原生解码数（性能红线：v1.4.0 从 4 降至 3） */
+const MAX_CONCURRENT = 3
+/** 系统缩略图提供程序偶尔卡住，超时后回退（v1.4.0：2500ms → 1500ms） */
+const THUMB_TIMEOUT = 1500
 /** 超大文件（PSB / 视频）不做缩略图，避免读几百 MB 去解码 */
 const MAX_FILE_BYTES = 512 * 1024 * 1024
+/** 单张缩略图的源文件上限：超过直接回退真实图标，避免巨型 PSD 卡住 Shell */
+const MAX_THUMB_FILE_BYTES = 64 * 1024 * 1024
 
 interface CacheItem {
   data: Buffer
@@ -59,36 +61,74 @@ function lruSet(map: Map<string, CacheItem>, key: string, item: CacheItem, limit
   }
 }
 
-/* ---------------- 并发队列（最多 4 个同时生成） ---------------- */
+/* ---------------- 并发队列（最多 3 个同时生成，切换目录可整体作废） ---------------- */
 
 let running = 0
-const waiting: (() => void)[] = []
+/** 队列代次：切换目录时 +1，旧排队任务唤醒后直接放弃，绝不积压到新目录 */
+let queueEpoch = 0
+interface Waiter {
+  resolve: (valid: boolean) => void
+  epoch: number
+}
+const waiting: Waiter[] = []
 
-function acquireSlot(): Promise<void> {
+function acquireSlot(): Promise<boolean> {
+  const epoch = queueEpoch
   if (running < MAX_CONCURRENT) {
     running += 1
-    return Promise.resolve()
+    return Promise.resolve(epoch === queueEpoch)
   }
-  return new Promise<void>((resolve) => {
-    waiting.push(() => {
-      running += 1
-      resolve()
-    })
+  return new Promise<boolean>((resolve) => {
+    waiting.push({ resolve, epoch })
   })
 }
 
 function releaseSlot(): void {
   running = Math.max(0, running - 1)
   const next = waiting.shift()
-  if (next) next()
+  if (next) {
+    running += 1
+    next.resolve(next.epoch === queueEpoch)
+  }
 }
 
-function withSlot<T>(task: () => Promise<T>): Promise<T> {
-  return acquireSlot().then(() =>
-    task().finally(() => {
-      releaseSlot()
-    }),
-  )
+/** 作废所有排队中的缩略图/图标任务（BUG-031） */
+export function clearThumbnailQueue(): void {
+  queueEpoch += 1
+  const pending = waiting.splice(0)
+  for (const waiter of pending) waiter.resolve(false)
+  // 允许新目录对同一路径重新发起请求；旧 Promise 会自然解析为 null
+  thumbInflight.clear()
+}
+
+/**
+ * 删除/移动前清理主进程缩略图缓存中涉及该路径的记录（BUG-032）。
+ * 缓存中的 PNG 本身不持有文件句柄，但 inflight 任务可能仍在读取源路径；
+ * 同步清掉可显著降低 shell.trashItem 遇到 EBUSY 的概率。
+ */
+export function invalidateThumbnailsForPath(target: string): void {
+  const normalized = target
+    .replace(/\//g, '\\')
+    .replace(/\\+$/, '')
+    .toLowerCase()
+  if (!normalized) return
+
+  const hits = (key: string): boolean =>
+    key === normalized || key.startsWith(`${normalized}\\`) || key.startsWith(`${normalized}@`)
+  for (const key of [...thumbCache.keys()]) if (hits(key)) thumbCache.delete(key)
+  for (const key of [...thumbInflight.keys()]) if (hits(key)) thumbInflight.delete(key)
+  for (const key of [...iconByPath.keys()]) if (hits(key)) iconByPath.delete(key)
+}
+
+/** 队列已作废时返回 null，不执行原生解码 */
+async function withSlot<T>(task: () => Promise<T>): Promise<T | null> {
+  const valid = await acquireSlot()
+  if (!valid) return null
+  try {
+    return await task()
+  } finally {
+    releaseSlot()
+  }
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
@@ -200,7 +240,9 @@ async function buildThumbnail(target: string, size: number): Promise<CacheItem |
 
   try {
     const st = fs.statSync(target)
-    if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) return null
+    // 巨型 PSD/PSB/视频即使有 Shell 扩展也可能同步解码数十秒；
+    // 直接跳过缩略图，协议层回退真实关联图标，保证队列不被拖死。
+    if (!st.isFile() || st.size === 0 || st.size > MAX_THUMB_FILE_BYTES) return null
   } catch {
     return null
   }

@@ -74,6 +74,34 @@ export interface OperationResult {
   path?: string
   /** 失败项 */
   failed?: { path: string; reason: string }[]
+  /** 用户取消（v1.4.0） */
+  cancelled?: boolean
+  /** 成功处理的项目数（v1.4.0，多选汇总用） */
+  succeeded?: number
+  /** 需二次确认永久删除的路径（v1.4.0：目标分区不支持回收站） */
+  trashUnsupported?: string[]
+}
+
+/** 后台传输实时进度（v1.4.0，主进程 → 渲染进程） */
+export interface TransferProgress {
+  jobId: string
+  mode: 'copy' | 'move'
+  currentFile: string
+  completedFiles: number
+  totalFiles: number
+  transferredBytes: number
+  totalBytes: number
+  percent: number
+  speedMbps: number
+  startedAt: number
+}
+
+/** 传输任务结束事件（v1.4.0） */
+export interface TransferDone {
+  jobId: string
+  ok: boolean
+  cancelled?: boolean
+  failed?: { path: string; reason: string }[]
 }
 
 /** 常用位置（桌面/下载/文档/图片） */
@@ -138,7 +166,7 @@ export interface AuraApi {
   fs: {
     listDrives: () => Promise<IpcResult<DriveInfo[]>>
     listKnownFolders: () => Promise<IpcResult<KnownFolder[]>>
-    readDir: (path: string) => Promise<IpcResult<FileEntry[]>>
+    readDir: (path: string, requestId?: number) => Promise<IpcResult<FileEntry[]>>
     getPathInfo: (path: string) => Promise<IpcResult<PathInfo>>
     openPath: (path: string) => Promise<IpcResult<null>>
     showInExplorer: (path: string) => Promise<IpcResult<null>>
@@ -147,7 +175,19 @@ export interface AuraApi {
     rename: (path: string, newName: string) => Promise<IpcResult<OperationResult>>
     copy: (sources: string[], targetDir: string) => Promise<IpcResult<OperationResult>>
     move: (sources: string[], targetDir: string) => Promise<IpcResult<OperationResult>>
+    /** 取消后台传输；不传 jobId 时取消全部（v1.4.0） */
+    cancelTransfer: (jobId?: string) => Promise<IpcResult<boolean>>
+    /** 订阅实时传输进度，返回取消订阅函数 */
+    onTransferProgress: (cb: (progress: TransferProgress) => void) => () => void
+    /** 订阅传输结束事件，返回取消订阅函数 */
+    onTransferDone: (cb: (done: TransferDone) => void) => () => void
     trash: (paths: string[]) => Promise<IpcResult<OperationResult>>
+    /** 受控永久删除：仅回收站不可用且用户明确确认后调用（v1.4.0） */
+    deletePermanently: (paths: string[]) => Promise<IpcResult<OperationResult>>
+    /** 切换目录时作废主进程未完成的扫描 */
+    cancelReadDir: (requestId: number) => Promise<IpcResult<boolean>>
+    /** 清空尚未执行的缩略图队列，防止上一目录积压 */
+    clearThumbnailQueue: () => Promise<IpcResult<boolean>>
     saveImage: (defaultName: string, dataUrl: string) => Promise<IpcResult<OperationResult>>
     thumbUrl: (
       path: string,

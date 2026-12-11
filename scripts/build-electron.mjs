@@ -29,6 +29,11 @@ await Promise.all([
     entryPoints: [path.join(root, 'electron/preload.ts')],
     outfile: path.join(root, 'dist-electron/preload.js'),
   }),
+  build({
+    ...shared,
+    entryPoints: [path.join(root, 'electron/workers/transfer-worker.ts')],
+    outfile: path.join(root, 'dist-electron/transfer-worker.js'),
+  }),
 ])
 
-console.log('[build-electron] 主进程与 preload 构建完成 → dist-electron/')
+console.log('[build-electron] 主进程、preload 与传输工作线程构建完成 → dist-electron/')

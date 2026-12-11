@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from './ipc-channels'
-import type { AuraApi } from '../src/types/ipc'
+import type { AuraApi, TransferDone, TransferProgress } from '../src/types/ipc'
 
 /**
  * 通过 contextBridge 白名单暴露主进程能力。
@@ -17,7 +17,7 @@ const api: AuraApi = {
   fs: {
     listDrives: () => ipcRenderer.invoke(IPC.fs.listDrives),
     listKnownFolders: () => ipcRenderer.invoke(IPC.fs.listKnownFolders),
-    readDir: (path) => ipcRenderer.invoke(IPC.fs.readDir, path),
+    readDir: (path, requestId) => ipcRenderer.invoke(IPC.fs.readDir, path, requestId),
     getPathInfo: (path) => ipcRenderer.invoke(IPC.fs.getPathInfo, path),
     openPath: (path) => ipcRenderer.invoke(IPC.fs.openPath, path),
     showInExplorer: (path) => ipcRenderer.invoke(IPC.fs.showInExplorer, path),
@@ -27,7 +27,21 @@ const api: AuraApi = {
     rename: (path, newName) => ipcRenderer.invoke(IPC.fs.rename, path, newName),
     copy: (sources, targetDir) => ipcRenderer.invoke(IPC.fs.copy, sources, targetDir),
     move: (sources, targetDir) => ipcRenderer.invoke(IPC.fs.move, sources, targetDir),
+    cancelTransfer: (jobId) => ipcRenderer.invoke(IPC.fs.cancelTransfer, jobId),
+    onTransferProgress: (cb) => {
+      const listener = (_e: unknown, progress: TransferProgress) => cb(progress)
+      ipcRenderer.on(IPC.fs.transferProgress, listener)
+      return () => ipcRenderer.removeListener(IPC.fs.transferProgress, listener)
+    },
+    onTransferDone: (cb) => {
+      const listener = (_e: unknown, done: TransferDone) => cb(done)
+      ipcRenderer.on(IPC.fs.transferDone, listener)
+      return () => ipcRenderer.removeListener(IPC.fs.transferDone, listener)
+    },
     trash: (paths) => ipcRenderer.invoke(IPC.fs.trash, paths),
+    deletePermanently: (paths) => ipcRenderer.invoke(IPC.fs.deletePermanently, paths),
+    cancelReadDir: (requestId) => ipcRenderer.invoke(IPC.fs.cancelReadDir, requestId),
+    clearThumbnailQueue: () => ipcRenderer.invoke(IPC.fs.clearThumbnailQueue),
     saveImage: (defaultName, dataUrl) =>
       ipcRenderer.invoke(IPC.fs.saveImage, defaultName, dataUrl),
     thumbUrl: (path, size, iconFallback) =>

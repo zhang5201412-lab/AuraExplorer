@@ -12,7 +12,12 @@ import type {
 } from '../../src/types/ipc'
 import * as svc from '../services/fs-service'
 import { toIconUrl, toThumbUrl } from '../services/file-protocol'
-import { getFileIcon, getThumbnail } from '../services/thumb-service'
+import {
+  clearThumbnailQueue,
+  getFileIcon,
+  getThumbnail,
+} from '../services/thumb-service'
+import { cancelTransfer } from '../services/transfer-service'
 import { createZip, extractZip } from '../services/archive-service'
 import { openWith as openWithNative } from '../services/shell-actions'
 
@@ -45,10 +50,37 @@ export function registerFsHandlers(): void {
     wrap((): KnownFolder[] => svc.listKnownFolders()),
   )
 
-  // readDir 为异步（并发 stat + 单次隐藏属性扫描），wrap 已支持 Promise
+  // readDir 为异步（分批 stat + 请求版本作废），wrap 已支持 Promise
   ipcMain.handle(
     IPC.fs.readDir,
-    wrap((_e, p: string): Promise<FileEntry[]> => svc.readDir(p)),
+    wrap(async (_e, p: string, requestId?: number): Promise<FileEntry[]> => {
+      // 必须用与 readDir 内部相同的规范化路径作 key，兼容用户输入的斜杠路径
+      if (typeof requestId === 'number') svc.beginReadDir(svc.normalizePath(p), requestId)
+      try {
+        return await svc.readDir(p, requestId)
+      } catch (err) {
+        // 旧扫描被新目录取代：静默返回空，渲染进程会按版本号丢弃
+        if (err instanceof Error && err.name === 'StaleReadError') return []
+        throw err
+      }
+    }),
+  )
+
+  ipcMain.handle(
+    IPC.fs.cancelReadDir,
+    wrap((_e, requestId: number): boolean => {
+      if (!Number.isFinite(requestId)) return false
+      svc.cancelReadDir(requestId)
+      return true
+    }),
+  )
+
+  ipcMain.handle(
+    IPC.fs.clearThumbnailQueue,
+    wrap((): boolean => {
+      clearThumbnailQueue()
+      return true
+    }),
   )
 
   ipcMain.handle(IPC.fs.getPathInfo, wrap((_e, p: string): PathInfo => svc.inspectPath(p)))
@@ -98,8 +130,8 @@ export function registerFsHandlers(): void {
 
   ipcMain.handle(
     IPC.fs.copy,
-    wrap((_e, sources: string[], targetDir: string): OperationResult => {
-      const res = svc.copyPaths(sources, targetDir)
+    wrap(async (_e, sources: string[], targetDir: string): Promise<OperationResult> => {
+      const res = await svc.copyPaths(sources, targetDir)
       svc.invalidateHiddenCache(targetDir)
       return res
     }),
@@ -107,8 +139,8 @@ export function registerFsHandlers(): void {
 
   ipcMain.handle(
     IPC.fs.move,
-    wrap((_e, sources: string[], targetDir: string): OperationResult => {
-      const res = svc.movePaths(sources, targetDir)
+    wrap(async (_e, sources: string[], targetDir: string): Promise<OperationResult> => {
+      const res = await svc.movePaths(sources, targetDir)
       svc.invalidateHiddenCache(targetDir)
       for (const p of sources) svc.invalidateHiddenCache(path.dirname(p))
       return res
@@ -116,9 +148,23 @@ export function registerFsHandlers(): void {
   )
 
   ipcMain.handle(
+    IPC.fs.cancelTransfer,
+    wrap((_e, jobId?: string): boolean => cancelTransfer(jobId)),
+  )
+
+  ipcMain.handle(
     IPC.fs.trash,
     wrap(async (_e, paths: string[]): Promise<OperationResult> => {
       const res = await svc.trashPaths(paths)
+      for (const p of paths) svc.invalidateHiddenCache(path.dirname(p))
+      return res
+    }),
+  )
+
+  ipcMain.handle(
+    IPC.fs.deletePermanently,
+    wrap(async (_e, paths: string[]): Promise<OperationResult> => {
+      const res = await svc.deletePermanently(paths)
       for (const p of paths) svc.invalidateHiddenCache(path.dirname(p))
       return res
     }),

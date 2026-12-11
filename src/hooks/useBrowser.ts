@@ -156,6 +156,11 @@ export function useBrowser(showHidden = false): BrowserApi {
     return hit
   }, [])
 
+  /** 目录扫描版本号：快速切换目录时立即作废上一次未完成的扫描（BUG-031） */
+  const readSeqRef = useRef<Map<string, number>>(new Map())
+  /** 每个标签上一次真正加载的目录，用于判断是否为「切换文件夹」 */
+  const loadedPathRef = useRef<Map<string, string>>(new Map())
+
   const writeCache = useCallback((target: string, entries: FileEntry[]) => {
     const key = target.toLowerCase()
     dirCacheRef.current.delete(key)
@@ -169,6 +174,19 @@ export function useBrowser(showHidden = false): BrowserApi {
   /** 读取目录并写入该标签页（SWR：先缓存后网络）。返回是否读取成功 */
   const loadPath = useCallback(
     async (tabId: string, target: string): Promise<boolean> => {
+      const previousSeq = readSeqRef.current.get(tabId)
+      if (previousSeq !== undefined) {
+        void window.aura.fs.cancelReadDir(previousSeq)
+      }
+      const seq = (previousSeq ?? 0) + 1
+      readSeqRef.current.set(tabId, seq)
+
+      // 切换目录立即清空上一目录尚未执行的缩略图任务，绝不积压（BUG-031）
+      if (loadedPathRef.current.get(tabId) !== target) {
+        loadedPathRef.current.set(tabId, target)
+        void window.aura.fs.clearThumbnailQueue()
+      }
+
       if (!target) {
         // 「此电脑」虚拟视图：不列文件，由 UI 渲染盘符网格
         patchTab(tabId, { entries: [], loading: false, error: null, search: '', selected: new Set() })
@@ -183,7 +201,9 @@ export function useBrowser(showHidden = false): BrowserApi {
         patchTab(tabId, { loading: true, error: null, search: '', selected: new Set() })
       }
 
-      const res = await window.aura.fs.readDir(target)
+      const res = await window.aura.fs.readDir(target, seq)
+      // 扫描期间用户又切了目录：旧结果一律丢弃，不写回任何标签
+      if (readSeqRef.current.get(tabId) !== seq) return false
       if (!res.ok) {
         // 有缓存时容忍失败，保留上次内容，避免"读不到就白屏"
         if (!cached) patchTab(tabId, { entries: [], loading: false, error: res.error || '读取失败' })

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, FolderOpen, Loader2, SearchX, ShieldAlert } from 'lucide-react'
 import type { FileEntry } from '../types/ipc'
 import {
@@ -81,7 +81,45 @@ export function FileList(props: FileListProps) {
     currentDir,
   } = props
 
-  const listRef = useRef<HTMLDivElement>(null)
+  /**
+   * 视口虚拟滚动（BUG-031）：只渲染可见区 + 上下 2 行缓冲。
+   * 2000+ 条目时 DOM 节点保持在几十个，切目录/滚动不再创建数千节点。
+   */
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const roRef = useRef<ResizeObserver | null>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewport, setViewport] = useState({ width: 900, height: 600 })
+  const attachScroll = useCallback((node: HTMLDivElement | null) => {
+    roRef.current?.disconnect()
+    roRef.current = null
+    listRef.current = node
+    if (!node) return
+    const measure = (): void => {
+      setViewport({ width: node.clientWidth, height: node.clientHeight })
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(node)
+    roRef.current = ro
+  }, [])
+
+  // 切换目录/视图时回到顶部，避免复用旧滚动位置
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0
+    setScrollTop(0)
+  }, [currentDir, viewMode, iconSize, searching])
+
+  useEffect(() => () => roRef.current?.disconnect(), [])
+
+  const clearIfBlank = useCallback(
+    (e: React.MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (target === e.currentTarget || target.dataset?.virtualSpacer !== undefined) {
+        onClearSelection()
+      }
+    },
+    [onClearSelection],
+  )
 
   /** 目录投放：子文件夹卡片/行与空白区都带 data-drop-dir */
   const dropZone = useDirDropZone({ onDropInto, onDropFiles })
@@ -111,13 +149,6 @@ export function FileList(props: FileListProps) {
     })
     return () => registerDragResolver(null)
   }, [])
-
-  const handleBlankMouseDown = useCallback(
-    (e: React.MouseEvent) => {
-      if (e.target === e.currentTarget) onClearSelection()
-    },
-    [onClearSelection],
-  )
 
   if (loading) {
     return (
@@ -160,17 +191,25 @@ export function FileList(props: FileListProps) {
   }
 
   if (viewMode === 'details') {
+    const ROW_HEIGHT = 30
+    const BUFFER = 2
+    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - BUFFER)
+    const end = Math.min(
+      entries.length,
+      Math.ceil((scrollTop + viewport.height) / ROW_HEIGHT) + BUFFER,
+    )
+    const visible = entries.slice(start, end)
+
     return (
       <div
-        ref={listRef}
         data-drop-dir={currentDir}
-        className="flex-1 overflow-auto bg-white"
-        onMouseDown={handleBlankMouseDown}
+        className="flex min-h-0 flex-1 flex-col bg-white"
+        onMouseDown={clearIfBlank}
         onContextMenu={(e) => onBlankContextMenu(e)}
         {...dropZone.handlers}
       >
-        {/* 表头 */}
-        <div className="sticky top-0 z-10 flex h-8 items-center border-b border-aura-divider bg-white px-2 text-[11.5px] font-medium text-aura-text-2">
+        {/* 表头固定在滚动容器之外，滚动时不会遮挡内容 */}
+        <div className="flex h-8 shrink-0 items-center border-b border-aura-divider bg-white px-2 text-[11.5px] font-medium text-aura-text-2">
           <div className="min-w-0 flex-1 px-1.5">名称</div>
           <div className="w-[150px] shrink-0 px-1.5">修改日期</div>
           <div className="w-[110px] shrink-0 px-1.5">类型</div>
@@ -179,21 +218,37 @@ export function FileList(props: FileListProps) {
           </div>
         </div>
 
-        <div className="pb-2">
-          {entries.map((entry) => (
-            <FileRow
-              key={entry.path}
-              entry={entry}
-              isSelected={selected.has(entry.path)}
-              isRenaming={renamingPath === entry.path}
-              isDropOver={dropZone.overDir === entry.path}
-              onOpen={onOpen}
-              onSelect={onSelect}
-              onContextMenu={onContextMenu}
-              onRenameCommit={onRenameCommit}
-              onRenameCancel={onRenameCancel}
-            />
-          ))}
+        <div
+          ref={attachScroll}
+          className="min-h-0 flex-1 overflow-auto"
+          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+          onMouseDown={clearIfBlank}
+        >
+          <div
+            data-virtual-spacer=""
+            className="relative pb-2"
+            style={{ height: entries.length * ROW_HEIGHT + 8 }}
+          >
+            {visible.map((entry, i) => (
+              <div
+                key={entry.path}
+                className="absolute left-0 right-0"
+                style={{ top: (start + i) * ROW_HEIGHT, height: ROW_HEIGHT }}
+              >
+                <FileRow
+                  entry={entry}
+                  isSelected={selected.has(entry.path)}
+                  isRenaming={renamingPath === entry.path}
+                  isDropOver={dropZone.overDir === entry.path}
+                  onOpen={onOpen}
+                  onSelect={onSelect}
+                  onContextMenu={onContextMenu}
+                  onRenameCommit={onRenameCommit}
+                  onRenameCancel={onRenameCancel}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     )
@@ -203,35 +258,69 @@ export function FileList(props: FileListProps) {
   const cardMinWidth = iconSize + CARD_PADDING_X
   const compact = iconSize <= 48
 
+  // 网格按「行」虚拟：连续尺寸 32~256px 均按实际列宽/行高定位
+  const BUFFER_ROWS = 2
+  const padding = compact ? 8 : 16
+  const gap = compact ? 2 : 6
+  const usableWidth = Math.max(120, viewport.width - padding * 2)
+  const columns = Math.max(1, Math.floor((usableWidth + gap) / (cardMinWidth + gap)))
+  const cellWidth = (usableWidth - gap * (columns - 1)) / columns
+  const lines = compact ? 1 : nameLineClamp(iconSize) || 1
+  const rowHeight = compact ? iconSize + 12 : iconSize + 32 + lines * 15
+  const rowCount = Math.ceil(entries.length / columns)
+  const startRow = Math.max(0, Math.floor(scrollTop / rowHeight) - BUFFER_ROWS)
+  const endRow = Math.min(rowCount, Math.ceil((scrollTop + viewport.height) / rowHeight) + BUFFER_ROWS)
+  const startIndex = startRow * columns
+  const endIndex = Math.min(entries.length, endRow * columns)
+  const visible = entries.slice(startIndex, endIndex)
+
   return (
     <div
-      ref={listRef}
+      ref={attachScroll}
       data-drop-dir={currentDir}
-      className={['flex-1 overflow-auto bg-white', compact ? 'p-2' : 'p-4'].join(' ')}
-      onMouseDown={handleBlankMouseDown}
+      className="min-h-0 flex-1 overflow-auto bg-white"
+      style={{ padding }}
+      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      onMouseDown={clearIfBlank}
       onContextMenu={(e) => onBlankContextMenu(e)}
       {...dropZone.handlers}
     >
       <div
-        className={compact ? 'grid gap-0.5' : 'grid gap-1.5'}
-        style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${cardMinWidth}px, 1fr))` }}
+        data-virtual-spacer=""
+        className="relative"
+        style={{ height: rowCount * rowHeight, width: '100%' }}
       >
-        {entries.map((entry) => (
-          <FileCard
-            key={entry.path}
-            entry={entry}
-            iconSize={iconSize}
-            compact={compact}
-            isSelected={selected.has(entry.path)}
-            isRenaming={renamingPath === entry.path}
-            isDropOver={dropZone.overDir === entry.path}
-            onOpen={onOpen}
-            onSelect={onSelect}
-            onContextMenu={onContextMenu}
-            onRenameCommit={onRenameCommit}
-            onRenameCancel={onRenameCancel}
-          />
-        ))}
+        {visible.map((entry, i) => {
+          const index = startIndex + i
+          const col = index % columns
+          const row = Math.floor(index / columns)
+          return (
+            <div
+              key={entry.path}
+              className="absolute"
+              style={{
+                left: col * (cellWidth + gap),
+                top: row * rowHeight,
+                width: cellWidth,
+                height: rowHeight,
+              }}
+            >
+              <FileCard
+                entry={entry}
+                iconSize={iconSize}
+                compact={compact}
+                isSelected={selected.has(entry.path)}
+                isRenaming={renamingPath === entry.path}
+                isDropOver={dropZone.overDir === entry.path}
+                onOpen={onOpen}
+                onSelect={onSelect}
+                onContextMenu={onContextMenu}
+                onRenameCommit={onRenameCommit}
+                onRenameCancel={onRenameCancel}
+              />
+            </div>
+          )
+        })}
       </div>
     </div>
   )

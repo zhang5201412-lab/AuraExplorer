@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import type { DriveInfo, FileEntry, KnownFolder, OperationResult, PathInfo } from '../../src/types/ipc'
+import { startTransfer } from './transfer-service'
+import { invalidateThumbnailsForPath } from './thumb-service'
 
 /**
  * Windows 隐藏属性（FILE_ATTRIBUTE_HIDDEN）检测。
@@ -190,19 +192,59 @@ export function listKnownFolders(): KnownFolder[] {
   return out
 }
 
+/** 目录扫描请求版本控制（BUG-031）：快速切换目录时立即作废旧扫描 */
+const latestDirRequest = new Map<string, number>()
+const cancelledDirRequests = new Set<number>()
+
+class StaleReadError extends Error {
+  constructor() {
+    super('目录扫描已被新请求取代')
+    this.name = 'StaleReadError'
+  }
+}
+
+/** 渲染进程每次扫描前调用，返回当前请求是否为最新 */
+export function beginReadDir(dirPath: string, requestId: number): void {
+  latestDirRequest.set(dirPath.toLowerCase(), requestId)
+  cancelledDirRequests.delete(requestId)
+}
+
+/** 用户切换目录时立即标记旧请求作废 */
+export function cancelReadDir(requestId: number): void {
+  cancelledDirRequests.add(requestId)
+  // 防止长时间运行后集合无限增长
+  setTimeout(() => cancelledDirRequests.delete(requestId), 60_000).unref?.()
+}
+
+/** 渲染进程明确放弃某次扫描时也可主动释放版本号 */
+export function releaseDirRequest(dirPath: string, requestId: number): void {
+  const key = dirPath.toLowerCase()
+  if (latestDirRequest.get(key) === requestId) latestDirRequest.delete(key)
+}
+
+function isStale(dirPath: string, requestId?: number): boolean {
+  if (requestId === undefined) return false
+  if (cancelledDirRequests.has(requestId)) return true
+  return latestDirRequest.get(dirPath.toLowerCase()) !== requestId
+}
+
+const STAT_BATCH = 64
+
 /**
  * 读取目录条目（异步，热路径）。
  *
- * 性能设计（BUG-014）：
+ * 性能设计（BUG-014 / BUG-031）：
  *   1. `fs.promises.readdir({ withFileTypes: true })` 拿到类型，省掉一半 stat；
- *   2. 剩余的 stat 用 `Promise.all` 并发，总耗时≈单次 stat；
- *   3. 隐藏属性**每目录只问一次** attrib（带缓存），绝不逐条起进程；
- *   4. 隐藏属性扫描超时/失败只影响 isHidden 精度，不阻塞列表返回。
+ *   2. stat 每批 64 个，批次之间 `setImmediate` 让出事件循环，大目录不独占主线程；
+ *   3. 隐藏属性每目录只问一次 attrib（带缓存）；
+ *   4. 每次 await 后校验请求版本，旧扫描立即中止，不再写回已切走的标签页；
+ *   5. 绝不递归统计子文件夹大小。
  */
-export async function readDir(dirPath: string): Promise<FileEntry[]> {
+export async function readDir(dirPath: string, requestId?: number): Promise<FileEntry[]> {
   const info = inspectPath(dirPath)
   if (!info.exists) throw new Error('路径不存在或已被移动')
   if (!info.isDirectory) throw new Error('目标不是文件夹')
+  if (isStale(info.resolved, requestId)) throw new StaleReadError()
 
   let dirents: fs.Dirent[]
   try {
@@ -215,35 +257,46 @@ export async function readDir(dirPath: string): Promise<FileEntry[]> {
     if (code === 'ENOENT') throw new Error('路径不存在或已被移动')
     throw err
   }
+  if (isStale(info.resolved, requestId)) throw new StaleReadError()
 
   // 隐藏属性与目录列表并行，二者互不等待对方完成
   const hiddenPromise = getHiddenNames(info.resolved)
+  const entries: (FileEntry | null)[] = new Array(dirents.length)
 
-  const entries = await Promise.all(
-    dirents.map(async (dirent): Promise<FileEntry | null> => {
-      const fullPath = path.join(info.resolved, dirent.name)
-      try {
-        const st = await fs.promises.stat(fullPath)
-        const isDirectory = st.isDirectory()
-        const rawExt = path.extname(dirent.name)
-        return {
-          name: dirent.name,
-          path: fullPath,
-          isDirectory,
-          size: isDirectory ? 0 : st.size,
-          modifiedAt: st.mtimeMs,
-          ext: isDirectory ? '' : rawExt.replace('.', '').toLowerCase(),
-          // 先用「点开头」占位，隐藏属性集合到达后统一补齐
-          isHidden: dirent.name.startsWith('.'),
+  for (let start = 0; start < dirents.length; start += STAT_BATCH) {
+    if (isStale(info.resolved, requestId)) throw new StaleReadError()
+    const end = Math.min(start + STAT_BATCH, dirents.length)
+    await Promise.all(
+      dirents.slice(start, end).map(async (dirent, offset): Promise<void> => {
+        const fullPath = path.join(info.resolved, dirent.name)
+        try {
+          const st = await fs.promises.stat(fullPath)
+          const isDirectory = st.isDirectory()
+          const rawExt = path.extname(dirent.name)
+          entries[start + offset] = {
+            name: dirent.name,
+            path: fullPath,
+            isDirectory,
+            size: isDirectory ? 0 : st.size,
+            modifiedAt: st.mtimeMs,
+            ext: isDirectory ? '' : rawExt.replace('.', '').toLowerCase(),
+            // 先用「点开头」占位，隐藏属性集合到达后统一补齐
+            isHidden: dirent.name.startsWith('.'),
+          }
+        } catch {
+          // 单个条目无权限（如系统文件）时跳过，不影响整个目录
+          entries[start + offset] = null
         }
-      } catch {
-        // 单个条目无权限（如系统文件）时跳过，不影响整个目录
-        return null
-      }
-    }),
-  )
+      }),
+    )
+    // 让出事件循环：2000+ 条目的大目录不会连续占用主线程
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
 
+  if (isStale(info.resolved, requestId)) throw new StaleReadError()
   const hidden = await hiddenPromise
+  if (isStale(info.resolved, requestId)) throw new StaleReadError()
+
   const list = entries.filter((e): e is FileEntry => e !== null)
   if (hidden.size > 0) {
     for (const e of list) {
@@ -323,75 +376,128 @@ export function renamePath(srcPath: string, newName: string): OperationResult {
   return { ok: true, path: target }
 }
 
-function transfer(sources: string[], targetDir: string, mode: 'copy' | 'move'): OperationResult {
-  const targetInfo = inspectPath(targetDir)
-  if (!targetInfo.isDirectory) throw new Error('目标目录不存在或不是文件夹')
+/**
+ * 复制 / 移动统一入口（v1.4.0）。
+ * 主进程只调度后台 worker，不再使用 cpSync / renameSync / rmSync 处理用户文件。
+ */
+export function copyPaths(sources: string[], targetDir: string): Promise<OperationResult> {
+  return startTransfer(sources, targetDir, 'copy')
+}
 
-  const failed: { path: string; reason: string }[] = []
-  for (const src of sources) {
-    try {
-      const info = inspectPath(src)
-      if (!info.exists) {
-        failed.push({ path: src, reason: '源不存在' })
-        continue
-      }
-      if (normalizePath(path.dirname(info.resolved)) === targetInfo.resolved) {
-        failed.push({ path: src, reason: '源与目标目录相同' })
-        continue
-      }
-      // 禁止把文件夹拖进它自己的子目录（改名后会形成环或直接失败）
-      if (isSameOrInside(targetInfo.resolved, info.resolved)) {
-        failed.push({ path: src, reason: '不能把文件夹移动到它自己的子文件夹里' })
-        continue
-      }
-      const finalName = resolveConflictName(targetInfo.resolved, path.basename(info.resolved))
-      const dest = path.join(targetInfo.resolved, finalName)
-      if (mode === 'copy') {
-        fs.cpSync(info.resolved, dest, { recursive: true, force: false, errorOnExist: true })
-      } else {
-        try {
-          fs.renameSync(info.resolved, dest)
-        } catch (renameErr) {
-          // 跨盘（D: → H:）rename 会抛 EXDEV；文件管理器语义应降级为「复制后删源」
-          if ((renameErr as NodeJS.ErrnoException).code === 'EXDEV') {
-            fs.cpSync(info.resolved, dest, { recursive: true, force: false, errorOnExist: true })
-            fs.rmSync(info.resolved, { recursive: true, force: true })
-          } else {
-            throw renameErr
-          }
-        }
-      }
-    } catch (err) {
-      failed.push({ path: src, reason: err instanceof Error ? err.message : String(err) })
-    }
+export function movePaths(sources: string[], targetDir: string): Promise<OperationResult> {
+  return startTransfer(sources, targetDir, 'move')
+}
+
+/** Windows 路径净化：win32.resolve(normalize(p))，去掉尾部多余反斜杠（盘符根除外） */
+export function toWindowsSafePath(p: string): string {
+  const resolved = path.win32.resolve(path.win32.normalize(p))
+  return resolved.length > 3 && resolved.endsWith('\\') ? resolved.slice(0, -1) : resolved
+}
+
+/** shell.trashItem 错误归类；绝不把 Electron 英文错误直接抛给用户 */
+function classifyTrashError(err: unknown, target: string): { reason: string; unsupported: boolean } {
+  const code = ((err as NodeJS.ErrnoException)?.code ?? '').toUpperCase()
+  const message = err instanceof Error ? err.message : String(err)
+  const text = `${code} ${message}`.toLowerCase()
+
+  if (code === 'EBUSY' || /in use|busy|占用/.test(text)) {
+    return { reason: '文件或文件夹正被其他程序占用，请先关闭相关软件后重试', unsupported: false }
   }
-  return { ok: failed.length === 0, failed }
+  if (code === 'EACCES' || code === 'EPERM' || /denied|access|permission|权限/.test(text)) {
+    return { reason: '权限不足，无法删除，请以管理员身份重试或检查文件只读属性', unsupported: false }
+  }
+  if (code === 'ENOENT' || /not exist|no such file|不存在/.test(text)) {
+    return { reason: '文件或文件夹已不存在', unsupported: false }
+  }
+  if (
+    /recycle|trash bin|recycler|unsupported|not supported|not.*support|drive|volume|disk/.test(text) ||
+    code === 'EINVAL' ||
+    code === 'ENOSYS' ||
+    code === 'ENOTSUP'
+  ) {
+    return { reason: '当前磁盘不支持移至回收站', unsupported: true }
+  }
+  return { reason: `无法移至回收站：${message}`, unsupported: false }
 }
 
-export function copyPaths(sources: string[], targetDir: string): OperationResult {
-  return transfer(sources, targetDir, 'copy')
-}
-
-export function movePaths(sources: string[], targetDir: string): OperationResult {
-  return transfer(sources, targetDir, 'move')
-}
-
-/** 移至系统回收站。绝不降级为永久删除。 */
+/**
+ * 移至系统回收站（BUG-032）。
+ * 默认 100% 优先回收站；仅当明确识别为「分区不支持回收站」时返回 unsupported 列表，
+ * 由渲染进程二次确认后调用 deletePermanently。
+ */
 export async function trashPaths(paths: string[]): Promise<OperationResult> {
   const failed: { path: string; reason: string }[] = []
-  for (const p of paths) {
+  const trashUnsupported: string[] = []
+  let trashed = 0
+
+  for (const raw of paths) {
+    // 先清理主进程缩略图缓存中涉及该路径的记录，减少文件占用冲突
+    invalidateThumbnailsForPath(raw)
+    const target = toWindowsSafePath(raw)
+    /**
+     * 自动化验证钩子：仅当显式设置 AURA_TEST_TRASH_UNSUPPORTED=1 时，
+     * 让文件名含 unsupported 的项模拟「分区不支持回收站」，用于回归二次确认链路。
+     * 默认完全不生效，常规删除始终 100% 走回收站。
+     */
+    const simulatedUnsupported =
+      process.env.AURA_TEST_TRASH_UNSUPPORTED === '1' && /unsupported/i.test(path.win32.basename(target))
+    if (simulatedUnsupported) {
+      trashUnsupported.push(target)
+      failed.push({ path: target, reason: '当前磁盘不支持移至回收站' })
+      continue
+    }
     try {
-      const info = inspectPath(p)
-      if (!info.exists) {
-        failed.push({ path: p, reason: '文件不存在' })
-        continue
-      }
-      await shell.trashItem(info.resolved)
+      await fs.promises.access(target)
+      await shell.trashItem(target)
+      trashed += 1
+      invalidateHiddenCache(path.win32.dirname(target))
     } catch (err) {
-      failed.push({ path: p, reason: err instanceof Error ? err.message : String(err) })
+      const classified = classifyTrashError(err, target)
+      if (classified.unsupported) {
+        trashUnsupported.push(target)
+        failed.push({ path: target, reason: classified.reason })
+      } else {
+        failed.push({ path: target, reason: classified.reason })
+      }
     }
   }
-  return { ok: failed.length === 0, failed }
+
+  return {
+    ok: failed.length === 0,
+    failed,
+    succeeded: trashed,
+    trashUnsupported: trashUnsupported.length ? trashUnsupported : undefined,
+  }
+}
+
+/** 受控永久删除：只有用户明确二次确认后，由独立 IPC 调用 */
+export async function deletePermanently(paths: string[]): Promise<OperationResult> {
+  const failed: { path: string; reason: string }[] = []
+  let deleted = 0
+  for (const raw of paths) {
+    const target = toWindowsSafePath(raw)
+    try {
+      await fs.promises.access(target)
+      invalidateThumbnailsForPath(target)
+      await fs.promises.rm(target, { recursive: true, force: true })
+      invalidateHiddenCache(path.win32.dirname(target))
+      deleted += 1
+    } catch (err) {
+      const code = ((err as NodeJS.ErrnoException)?.code ?? '').toUpperCase()
+      const reason =
+        code === 'EBUSY' || code === 'EPERM' || code === 'EACCES'
+          ? '文件或文件夹正被占用或权限不足，无法永久删除'
+          : err instanceof Error
+            ? err.message
+            : String(err)
+      failed.push({ path: target, reason })
+    }
+  }
+  return {
+    ok: failed.length === 0,
+    failed,
+    succeeded: deleted,
+  }
 }
 
 export async function openPath(p: string): Promise<void> {

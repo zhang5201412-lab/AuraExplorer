@@ -8,6 +8,14 @@ export interface Toast {
   message: string
 }
 
+/** 删除结果汇总（v1.4.0）：多选逐项处理， unsupported 需二次确认 */
+export interface TrashOutcome {
+  ok: boolean
+  succeeded: number
+  failed: { path: string; reason: string }[]
+  unsupported: string[]
+}
+
 let toastSeq = 0
 
 /** 文件操作 + 剪贴板 + 轻量提示。所有删除一律走 shell.trashItem。 */
@@ -65,17 +73,54 @@ function failureReason(res: { ok: true; data: OperationResult } | { ok: false; e
   return res.data.failed?.[0]?.reason ?? '未知错误'
 }
 
-  /** 移至回收站。二次确认由调用方（UI）负责。 */
+  /**
+   * 移至回收站。二次确认由调用方（UI）负责。
+   * 多选逐项处理，最后统一汇总；不向用户暴露 Electron 英文原始错误。
+   */
   const trash = useCallback(
+    async (paths: string[]): Promise<TrashOutcome> => {
+      if (!paths.length) {
+        return { ok: false, succeeded: 0, failed: [], unsupported: [] }
+      }
+      const res = await window.aura.fs.trash(paths)
+      if (!res.ok) {
+        toast('error', `删除失败：${res.error}`)
+        return { ok: false, succeeded: 0, failed: [{ path: '', reason: res.error }], unsupported: [] }
+      }
+      const { succeeded = 0, failed = [], trashUnsupported = [] } = res.data
+      if (succeeded > 0) toast('success', `已移至回收站（${succeeded} 项）`)
+      const realFailures = failed.filter(
+        (f) => !trashUnsupported.some((u) => u.toLowerCase() === f.path.toLowerCase()),
+      )
+      if (realFailures.length) {
+        toast('error', `${realFailures.length} 项删除失败：${realFailures[0].reason}`)
+      }
+      return {
+        ok: failed.length === 0 && succeeded > 0,
+        succeeded,
+        failed: realFailures,
+        unsupported: trashUnsupported,
+      }
+    },
+    [toast],
+  )
+
+  /** 仅在回收站不支持且用户明确点击「永久删除」后调用 */
+  const deletePermanently = useCallback(
     async (paths: string[]): Promise<boolean> => {
       if (!paths.length) return false
-      const res = await window.aura.fs.trash(paths)
-      if (!res.ok || !res.data.ok) {
-        toast('error', `删除失败：${failureReason(res)}`)
+      const res = await window.aura.fs.deletePermanently(paths)
+      if (!res.ok) {
+        toast('error', `永久删除失败：${res.error}`)
         return false
       }
-      toast('success', `已移至回收站（${paths.length} 项）`)
-      return true
+      const failed = res.data.failed ?? []
+      if (failed.length) {
+        toast('error', `${failed.length} 项永久删除失败：${failed[0].reason}`)
+      } else {
+        toast('success', `已永久删除 ${paths.length} 项（无法恢复）`)
+      }
+      return failed.length === 0
     },
     [toast],
   )
@@ -137,6 +182,7 @@ function failureReason(res: { ok: true; data: OperationResult } | { ok: false; e
     createFolder,
     rename,
     trash,
+    deletePermanently,
     copyToClipboard,
     paste,
     open,

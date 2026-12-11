@@ -39,6 +39,11 @@ async function buildMain() {
       entryPoints: [path.join(root, 'electron/preload.ts')],
       outfile: path.join(root, 'dist-electron/preload.js'),
     }),
+    build({
+      ...shared,
+      entryPoints: [path.join(root, 'electron/workers/transfer-worker.ts')],
+      outfile: path.join(root, 'dist-electron/transfer-worker.js'),
+    }),
   ])
   console.log('[dev] 主进程构建完成')
 }
@@ -69,11 +74,16 @@ async function watchMain() {
       },
     ],
   }
-  for (const entry of ['main', 'preload']) {
+  const entries: [string, string][] = [
+    ['main', 'main'],
+    ['preload', 'preload'],
+    ['workers/transfer-worker', 'transfer-worker'],
+  ]
+  for (const [entry, out] of entries) {
     const ctx = await context({
       ...shared,
       entryPoints: [path.join(root, 'electron', `${entry}.ts`)],
-      outfile: path.join(root, 'dist-electron', `${entry}.js`),
+      outfile: path.join(root, 'dist-electron', `${out}.js`),
     })
     await ctx.watch()
   }

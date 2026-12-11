@@ -7,6 +7,7 @@ import { registerPinnedHandlers } from './ipc-main/pinned-handlers'
 import { registerStoreHandlers } from './ipc-main/store-handlers'
 import { registerToolboxHandlers } from './ipc-main/toolbox-handlers'
 import { registerFileSchemePrivileged, registerFileProtocol } from './services/file-protocol'
+import { cancelAllTransfers } from './services/transfer-service'
 
 /** 开发模式下由 scripts/dev.mjs 注入 Vite dev server 地址 */
 const DEV_SERVER_URL = process.env.AURA_DEV_SERVER_URL
@@ -188,6 +189,11 @@ if (!gotLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
     })
+  })
+
+  // 退出前取消后台传输并清理残缺目标，绝不遗留 worker 进程
+  app.on('before-quit', () => {
+    void cancelAllTransfers()
   })
 
   app.on('window-all-closed', () => {
