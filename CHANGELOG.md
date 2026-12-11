@@ -15,6 +15,32 @@
 
 ---
 
+## [1.4.1] - 2026-12-11
+
+**修复 v1.4.0 安装包在真实机器上无法安装的致命缺陷**，并加固主进程退出路径。零新增依赖，数据与功能完全兼容。
+
+### 修复 Fixed
+
+- **BUG-033 安装包误判「AuraExplorer 无法关闭」**：v1.4.0 安装时弹出「AuraExplorer 无法关闭。请手动关闭它，然后单击重试以继续。」并永久阻塞，但任务管理器中并无 `AuraExplorer.exe` 进程。
+  - 根因：electron-builder 默认 `CHECK_APP_RUNNING` 用 `tasklist /FI "IMAGENAME eq AuraExplorer.exe" | find.exe` 判断，**只看 find 退出码、不看进程状态**。Windows 上「已退出但内核对象未回收」的残留记录（`ThreadCount=0`、`STATUS=UNKNOWN`，任务管理器不可见，`taskkill` 报「拒绝访问」）同样会被列出 → 误判为运行中 → `taskkill` 反复失败 → 弹窗 + `Quit` 中止安装。
+  - 修复：新增 `build/installer.nsh` 注入 `customCheckAppRunning` 覆盖默认实现。查询与结束进程均严格限定精确映像名 `AuraExplorer.exe`（用字面量，避免与 `Setup-AuraExplorer-*.exe`、卸载器混淆）；查到即 `taskkill /F /T` 关闭，**关闭后复查**：已消失则继续安装，仍存在则判定为 `taskkill` 都认不出的残留记录并**直接放行**；最多 3 轮有界重试，**任何情况都不再弹「无法关闭」、不再 `Quit`**。
+  - 安装包产物改名 `Setup-AuraExplorer-${version}.exe`，与主程序 `AuraExplorer.exe` 前缀彻底区分。
+- **退出加固**：关闭主窗口时 `before-quit` 先 `preventDefault`，依次清空缩略图队列 → 终止全部 `worker_threads`（单项 800ms 上限）→ `app.exit(0)`；并设 1500ms 看门狗强制退出。`thumb-service` 超时定时器与 `fs-service` 的 `attrib` 兜底定时器全部补 `unref()`，不再拖住进程退出。
+
+### 变更 Changed
+
+- `package.json`：`version` → `1.4.1`；`build.win.executableName` 显式设为纯英文 `AuraExplorer`；`build.nsis.include` 指向 `installer.nsh`；`build.nsis.artifactName` 改为 `Setup-AuraExplorer-${version}.${ext}`。
+
+### 验证 Verified
+
+- **A/B 对照**：剥离自定义脚本的对照包 `/S` 安装**稳定 `exit=2`**（连跑 3 次全部复现阻塞）；修复包**稳定 `exit=0`**（连跑 3 次全部成功，全程无弹窗）。
+- 测试机天然存在两条 `ThreadCount=0`、`taskkill` 报「拒绝访问」的 `AuraExplorer.exe` 残留记录，与用户报告现象同构。
+- 全新安装 4.2s、1.4.1 覆盖 1.4.1 5.6s、主程序运行中覆盖安装 6.1s，均 `exit=0` 且版本正确。
+- 关窗退出：空闲态 **332ms**、跨盘 220MB 复制进行中 **627ms** 彻底消失，目标目录无残缺文件。
+- 注入 `!error` 自检确认 `installer.nsh` 被编入脚本头部（makensis 报错定位 `<stdin>` 第 75 行）。
+
+---
+
 ## [1.4.0] - 2026-12-11
 
 **架构级根治三项重度使用缺陷**：后台传输引擎、视口虚拟滚动、回收站兜底。零原生 C++ 编译依赖、旧数据与功能完全兼容。

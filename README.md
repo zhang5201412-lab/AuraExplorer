@@ -5,7 +5,7 @@
 一款独立的 **Windows 11 Fluent Design** 现代风格桌面文件管理器。
 **不修改、不替换 Windows 系统底层进程**，与系统资源管理器共存，确保系统绝对安全。
 
-![status](https://img.shields.io/badge/version-1.4.0-blue) ![platform](https://img.shields.io/badge/platform-Windows%2011%20x64-lightgrey) ![license](https://img.shields.io/badge/license-MIT-green)
+![status](https://img.shields.io/badge/version-1.4.1-blue) ![platform](https://img.shields.io/badge/platform-Windows%2011%20x64-lightgrey) ![license](https://img.shields.io/badge/license-MIT-green)
 
 ---
 
@@ -20,6 +20,7 @@
 | **后台传输不卡窗口** | worker_threads 分块复制/移动 + 实时进度浮窗 + 安全取消 | ✅ v1.4.0 |
 | **大目录秒开** | 列表/图标视口虚拟滚动 + 目录扫描作废 + 缩略图防卡死 | ✅ v1.4.0 |
 | **删除更稳更懂你** | 回收站优先、占用/权限中文提示、无回收站中文二次确认兜底 | ✅ v1.4.0 |
+| **安装/退出更可靠** | 安装包精确识别主程序、残留进程记录不阻塞安装、关窗即彻底退出 | ✅ v1.4.1 |
 
 ---
 
@@ -29,8 +30,8 @@
 
 | 产物 | 路径 | 说明 |
 | --- | --- | --- |
-| **便携版** | `release/AuraExplorer-1.4.0-portable.exe` | **双击即用，免安装**（80 MB） |
-| 安装包 | `release/AuraExplorer-1.4.0-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
+| **便携版** | `release/AuraExplorer-1.4.1-portable.exe` | **双击即用，免安装**（80 MB） |
+| 安装包 | `release/Setup-AuraExplorer-1.4.1.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
 | 解包版 | `release/win-unpacked/AuraExplorer.exe` | 绿色目录版，可直接运行（181 MB） |
 
 > 首次运行若被 SmartScreen 拦截：点「更多信息」→「仍要运行」（本版未做代码签名）。
@@ -108,7 +109,7 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 
 ---
 
-## 已验证状态（v1.4.0）
+## 已验证状态（v1.4.1）
 
 | 里程碑 | 验收项 | 结果 |
 | --- | --- | --- |
@@ -171,6 +172,9 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 | v1.4.0 | 进度浮窗 / 取消 | ✅ 百分比 / 速率 / 文件数 / 取消按钮齐全，残缺目标已清理 |
 | v1.4.0 | 1200 文件目录 | ✅ DOM 20~40 项，快速切目录无旧列表串入 |
 | v1.4.0 | 删除兜底 | ✅ 中文二次确认 + 受控永久删除，零英文裸报错 |
+| v1.4.1 | 安装包误判「无法关闭」 | ✅ 精确匹配主程序；A/B 对照：旧包 `exit=2`，新包 `exit=0` |
+| v1.4.1 | 残留进程记录不阻塞安装 | ✅ `ThreadCount=0` 僵尸记录在场仍静默安装 4.2s 成功 |
+| v1.4.1 | 关窗即彻底退出 | ✅ 空闲 332ms / 复制中 627ms，零 worker 残留 |
 
 ---
 
@@ -417,8 +421,8 @@ npm run dist
 
 | 产物 | 路径 | 大小 |
 | --- | --- | --- |
-| 便携版（双击即用） | `release/AuraExplorer-1.4.0-portable.exe` | 80 MB |
-| NSIS 安装包 | `release/AuraExplorer-1.4.0-setup.exe` | 81 MB |
+| 便携版（双击即用） | `release/AuraExplorer-1.4.1-portable.exe` | 80 MB |
+| NSIS 安装包 | `release/Setup-AuraExplorer-1.4.1.exe` | 81 MB |
 | 解包目录 | `release/win-unpacked/AuraExplorer.exe` | 181 MB |
 
 安装包支持自定义安装路径，**不请求管理员权限**，不写入系统目录。

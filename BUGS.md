@@ -1,10 +1,12 @@
 # BUGS.md — AuraExplorer 缺陷追踪表
 
-| 项目 | 内容 |
-| --- | --- |
-| 文档版本 | v1.4.0 |
-| 最后更新 | 2026-12-11 |
-| 当前未关闭缺陷 | 0 |
+| 项目      | 内容         |
+| ------- | ---------- |
+| 文档版本    | v1.4.1     |
+| 最后更新    | 2026-12-11 |
+| 当前未关闭缺陷 | 0          |
+
+
 
 ---
 
@@ -24,12 +26,12 @@
 
 ### 1.3 严重程度
 
-| 级别 | 定义 | 响应要求 |
-| --- | --- | --- |
-| S1 致命 | 崩溃、数据丢失、无法启动 | 立即修复，阻塞发布 |
-| S2 严重 | 核心功能不可用、无提示失败 | 当前里程碑内必须修复 |
-| S3 一般 | 功能可用但体验明显受损 | 当前里程碑内修复 |
-| S4 轻微 | 文案、像素级错位、非关键提示 | 可延后至下个里程碑 |
+| 级别    | 定义             | 响应要求       |
+| ----- | -------------- | ---------- |
+| S1 致命 | 崩溃、数据丢失、无法启动   | 立即修复，阻塞发布  |
+| S2 严重 | 核心功能不可用、无提示失败  | 当前里程碑内必须修复 |
+| S3 一般 | 功能可用但体验明显受损    | 当前里程碑内修复   |
+| S4 轻微 | 文案、像素级错位、非关键提示 | 可延后至下个里程碑  |
 
 ### 1.4 登记纪律
 
@@ -39,42 +41,44 @@
 
 ---
 
+
 ## 2. 缺陷追踪表
 
-| 编号 | 严重度 | 模块 | 现象 | 复现步骤 | 根因分析 | 修复方案 | 回归验证 | 状态 | 登记日期 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| BUG-001 | S1 | M1 / Electron 启动 | `npm run dev` 后 Electron 立即退出，报 `TypeError: Cannot read properties of undefined (reading 'requestSingleInstanceLock')` | 1. `npm install` 2. `npm run dev` 3. Electron 主进程启动即崩溃 | 当前宿主环境注入了 `ELECTRON_RUN_AS_NODE=1`，导致 `electron.exe` 以纯 Node 模式运行，`require('electron')` 只返回二进制路径字符串，`app` / `BrowserWindow` 全部为 `undefined` | `scripts/dev.mjs` 启动 Electron 前从 `env` 中剔除 `ELECTRON_RUN_AS_NODE` | ✅ 已验证：启动后窗口正常弹出，主进程正常运行 | 已关闭 | 2026-12-10 |
-| BUG-002 | S1 | M1 / Electron 启动 | Electron 启动后反复输出 `GPU process exited unexpectedly: exit_code=5`，最终 `FATAL: GPU process isn't usable. Goodbye.` 进程退出 | 1. `npm run dev` 2. 窗口创建阶段崩溃 | 当前会话为受限桌面/远程环境，Chromium 独立 GPU 进程沙箱无法启动，GPU 进程连续失败触发 FATAL | `electron/main.ts` 增加 GPU 兜底：`AURA_DISABLE_GPU=1` 或 RDP 会话（`SESSIONNAME` 以 RDP 开头）时自动 `app.disableHardwareAcceleration()` + `app.commandLine.appendSwitch('in-process-gpu')`。真机保留硬件加速 | ✅ 已验证：降级后进程稳定运行 >15 分钟无崩溃 | 已关闭 | 2026-12-10 |
-| BUG-003 | S2 | M1 / 页面加载 | 兼容模式下窗口能创建，但 `loadURL` / `loadFile` 全部 `ERR_FAILED (-2)`，只有 `data:` URL 能加载 | 1. 启动 Electron 2. 加载本地文件或 dev server | 受限环境禁止 Chromium 启动渲染沙箱子进程，导致所有网络/文件协议加载失败 | 增加显式开关 `AURA_NO_SANDBOX=1`：开启时 `appendSwitch('no-sandbox')` + `disable-gpu-sandbox`。**默认关闭，保持 Win11 桌面安全基线不变** | ✅ 已验证：开启后页面正常加载，界面渲染与 IPC 均正常 | 已关闭 | 2026-12-10 |
-| BUG-004 | S3 | M1 / 开发模式 | `npm run dev` 报 `ERR_CONNECTION_REFUSED` 加载 `http://localhost:5273/` | 1. `npm run dev` 2. Electron 尝试加载 dev server | Vite 在 Windows 上可能只监听 IPv6 回环 `::1`，而 Electron/代理环境下 `localhost` 解析到 `127.0.0.1` 导致连接被拒绝 | `vite.config.ts` 显式设置 `server.host: '127.0.0.1'`；`dev.mjs` 使用 `server.resolvedUrls` 实际地址而非硬编码 | ✅ 已验证：日志显示 `http://127.0.0.1:5273/` 并加载成功 | 已关闭 | 2026-12-10 |
-| BUG-005 | S3 | M1 / 构建 | `npm run build` 报 `Invalid target "electron33" in "--target=electron33"` | 1. `npm run build` 2. esbuild 编译主进程失败 | esbuild 0.24 不支持 `electron33` 作为 target 名 | 改用 `node20`（Electron 33 内置 Node 20，语义等价） | ✅ 已验证：主进程与 preload 构建成功 | 已关闭 | 2026-12-10 |
-| BUG-006 | S4 | M1 / 构建 | Vite 构建输出 `MODULE_TYPELESS_PACKAGE_JSON` 警告，`postcss.config.js` 被重新解析为 ES module | 1. `npm run build:renderer` 2. 观察警告 | `postcss.config.js` 使用 ESM `export default`，但 `package.json` 未声明 `"type": "module"` | 改为 CommonJS `module.exports`，避免新增 `type: module` 影响主进程 CJS 产物 | ✅ 已验证：构建无该警告 | 已关闭 | 2026-12-10 |
-| BUG-007 | S1 | M2 / 缩略图 | 大图标视图下图片全部加载失败，回退为占位图标；主进程日志 `stat '\\d\AuraExplorer...\test0.png'` | 1. 打开含图片的文件夹 2. 切到大图标视图 3. 缩略图全部不显示 | **URL 解析歧义**：`aura-file://D:/a.png` 中 `D:` 被 WHATWG URL 解析为 hostname 并小写化为 `d`，冒号被丢弃，路径退化为 `\\d\...` 无效路径。中途还误用了 `net.fetch(file://)`（在协议处理器内不可靠，报 `ERR_FILE_NOT_FOUND`） | 改用 **query 传参**彻底规避路径/主机歧义：`aura-file://thumb/?p=<encodeURIComponent(absPath)>`；协议内从 `searchParams.get('p')` 取路径，并用 `createReadStream` 直接返回文件流（替代 `net.fetch`） | ✅ 已验证：3 张测试图 `naturalWidth > 0`，`schemes=["aura-file"]`，`failed=0` | 已关闭 | 2026-12-10 |
-| BUG-008 | S3 | M2 / 导航栏 | 深层路径下 `C:\Users\Administrator\Documents` 的面包屑只显示「此电脑」和末段，中间层级消失 | 1. 进入任意 3 层以上目录 2. 观察面包屑 | 面包屑容器使用 Flex 布局，中间分段未加 `shrink-0`，空间不足时被压缩为 0 宽度（视觉上"消失"）；容器还是 `overflow-hidden` 无法滚动 | 分段容器与按钮均加 `shrink-0`；容器改 `overflow-x-auto scrollbar-none`；新增 `useEffect` 在路径变化时把滚动位置推到最右，保证当前层可见 | ✅ 已验证：5 段全部可见，宽度 50/23/43/88/77px，`allVisible=true` | 已关闭 | 2026-12-10 |
-| BUG-009 | S3 | M3 / 常驻标签 | 导航栏图钉按钮在「已固定」态显示的是 `PinOff`（拔掉图钉）图标，语义与实际状态相反 | 1. 钉住当前文件夹 2. 观察导航栏按钮图标 | 实现时误将 `PinOff` 理解为「已固定」，实际它是「取消固定」语义 | 改为 `Pin` + `fill-aura-accent`（实心图钉）+ 蓝色高亮，移除 `PinOff` 引用 | ✅ 已验证：已固定态为实心蓝色图钉，截图确认 | 已关闭 | 2026-12-10 |
-| BUG-010 | S3 | M4 / 拼图预览 | 拼图预览区只能看到前 2 张图，剩余图片被容器裁切，用户无法确认拼图结果 | 1. 打开含 3 张图的文件夹 2. 点「一键拼图」3. 观察右侧预览 | Canvas 只设了 `max-w-full`，高度未受约束，容器 `overflow-auto` 直接裁切超出部分；且外层是 `items-start` 而非居中 | Canvas 改为 `max-h-full max-w-full` + `object-contain`，外层改为 `flex h-full items-center justify-center`，让整张图等比缩放进容器 | ✅ 已验证：3 张图 / 2 列布局完整可见，含文件名 | 已关闭 | 2026-12-11 |
-| BUG-011 | S2 | M5 / 批量重命名 | 三个文件里只有 `b.txt` 需要改名，但磁盘结果变成 `a (1).txt`、`a.txt`、`c (1).txt` —— 未变更的 `c.txt` 被误加序号 | 1. 目录内建 a.txt/b.txt/c.txt 2. 全选 → 批量重命名 → 查找 `b` 替换为 `a` 3. 确认执行 | `uniqueTarget` 里用 `fs.existsSync(full)` 判断冲突，但文件**自己**的路径当然存在，于是未变更的 `c.txt` 也被判定为冲突并追加 `(1)` | 给 `uniqueTarget` 增加 `selfPath` 参数，先判断「目标 === 自己原名」直接放行；调用处改用 `toLowerCase()` 比较，兼容 Windows 大小写不敏感 | ✅ 已验证：`a.txt→a.txt [不变]`、`b.txt→a (1).txt [已避让]`、`c.txt→c.txt [不变]`，磁盘完全一致，`renamed=1` | 已关闭 | 2026-12-11 |
-| BUG-012 | S3 | M5 / 批量重命名 | 预览只显示「自动避让」，不告诉用户最终会叫 `a (1).txt`，执行结果与心理预期不符 | 1. 批量重命名制造重名 2. 观察预览列 | 预览侧只做了「是否冲突」布尔判定，没有复现主进程 `uniqueTarget` 的序号生成逻辑 | 预览改为完整模拟：引入 `existingNames`（目录全部文件名），按主进程同款规则算出**最终文件名**并直接展示；冲突项标「已避让」 | ✅ 已验证：预览 `b.txt → a (1).txt [已避让]` 与磁盘结果一致 | 已关闭 | 2026-12-11 |
-| BUG-013 | S1 | M5 / 打包 | 打包后的 `AuraExplorer.exe` 双击/命令行启动立即退出（exit=0），无窗口、无日志、无 trace 文件 | 1. `npm run dist` 2. 运行 `release/win-unpacked/AuraExplorer.exe` 3. 进程数 0 | **环境残留 `ELECTRON_RUN_AS_NODE=1`**：该变量让 electron.exe 以纯 Node 模式运行，不会初始化 Chromium/窗口，主进程 `import { app } from 'electron'` 得到路径字符串，`app.getVersion()` 立即抛错退出 | 清除该环境变量后正常。为保证可诊断性，主进程新增 `AURA_TRACE=<file>` 启动追踪（打包版无控制台，此前完全静默） | ✅ 已验证：trace 记录 `version=1.0.0` + `window created`，截图 1180×760 渲染完整 | 已关闭 | 2026-12-11 |
-| BUG-014 | S1 | v1.0.0 / 目录读取 | 点击自定义常驻标签后长时间停留在「正在读取…」，肉眼等待 1~2 秒才出文件列表 | 1. 打开含 60+ 条目的文件夹 2. 钉为常驻标签 3. 切到别的目录再点该标签 | **`fs-service.isWindowsHidden()` 对每个目录条目同步调用一次 `execFileSync('attrib', ...)`** —— 即每读一个目录就串行拉起 N 个 `attrib.exe` 子进程。实测 61 条目 = **2080ms**。另外点击常驻标签时先 `pinned:validate`（stat）再 `fs:readDir`，多一次串行 IPC 往返 | ① 删除逐条 `attrib`，改为**每目录单次** `attrib "<dir>\\*" /d`（45ms）+ `TextDecoder('gbk')` 正确解码中文名 + 60s TTL 缓存 + 300ms 超时兜底；② `readDir` 改异步：`fs.promises.readdir(withFileTypes)` + 并发 `stat`；③ 点击常驻标签直接 `navigate`，靠 `ENOENT` 触发失效提示，去掉独立 validate 往返；④ 渲染进程加 15 目录 SWR 缓存，命中即 0ms 出内容 | ✅ 实测 **2080ms → 冷读 7~39ms / 缓存命中 0.6~0.7ms**（详见下方 v1.0.1 验证表） | 已关闭 | 2026-12-11 |
-| BUG-015 | S1 | v1.0.0 / 标题栏 | 窗口无法拖动，只能最大化/最小化/关闭；标题栏大空白区按左键无反应 | 1. 启动 v1.0.0 2. 按住标题栏空白处拖动 3. 窗口不动 | `TitleBar` 中标签页容器同时写了 `flex-1` 与 `app-no-drag`，该容器占满 `+` 号右侧全部剩余宽度并被标记为不可拖拽，把整片空白区从拖拽区里挖掉了；同时缺少空白处双击最大化 | ① 移除 `flex-1` 容器上的 `app-no-drag`，改由它继承父级 `drag`；② 仅给**具体标签项 / `+` / 三个窗口按钮**逐个加 `app-no-drag`；③ 保留窗口控制按钮容器为 `no-drag`；④ 标题栏空白处 `onDoubleClick` 切换最大化；⑤ CSS 同时输出 `-webkit-app-region` 与 `app-region`，并加 `!important` 防止被覆盖 | ✅ 打包 exe 实测计算样式：标题栏/应用名/空白区 `drag`，标签/`+`/窗口按钮 `no-drag` | 已关闭 | 2026-12-11 |
-| BUG-016 | S1 | v1.0.1 / 缩略图 | 打开含大图（几 MB JPG/PSD 同目录大图）的文件夹时明显卡顿，滚动掉帧，内存飙升 | 1. 进入含多张 3~8MB 大图的目录 2. 切大图标视图 3. 滚动 | `aura-file://` 协议直接 `createReadStream` 返回**完整原图**，Chromium 每次都要解码数 MB 位图；渲染进程同时持有 N 张大图解码结果，无上限、无缓存淘汰 | ① 主进程改用 `nativeImage.createThumbnailFromPath(p,{width:256,height:256})` 生成 256px 缩略图（失败回退 `createFromPath().resize()`）；② 新增 LRU 内存缓存（200 张，按路径+尺寸）；③ 响应改为 PNG buffer，`Cache-Control: max-age`；④ 前端 `<img loading="lazy" decoding="async">` | ✅ 实测：3000×2000 原图 → 缩略图 **256×171**，首解 8.6ms，二次命中 LRU **0.1ms** | 已关闭 | 2026-12-11 |
-| BUG-017 | S1 | v1.0.1 / 渲染 | 点击选中单个文件时整页上百个列表项全部重绘，选中反馈有可感知延迟 | 1. 进入 100+ 条目目录 2. 单击任一文件 3. 观察选中高亮延迟 | `FileList` 内联 map 渲染行/卡片，`selected` Set 变化导致父组件重渲染时所有子项 props 引用变化，无一被 `React.memo` 拦截；行内还内联了闭包与计算 | 拆出 `FileRow` / `FileCard` 两个 `React.memo` 组件，props 只传 `entry / isSelected / isRenaming` 等标量与稳定回调；`formatDate/describeType/formatSize` 用 `useMemo` 按 entry 缓存 | ✅ 已拆 `FileRow` / `FileCard` 两个 memo 组件，props 仅标量 + 稳定回调；切 `Set` 只重绘变化项 | 已关闭 | 2026-12-11 |
-| BUG-018 | S2 | v1.0.1 / 视图 | 只有「详细信息 / 大图标」两种视图，与 Win11 的 5 种视图不一致；视图选择重启后丢失 | 切换视图 | `ViewMode` 类型只有 `'list' \| 'grid'`；视图状态存于 TabState 内存，未落盘 | 扩展为 `details / small / medium / large / extraLarge` 五档；工具栏改为「查看 ▾」下拉；视图选择写入 `settings.json` 并重启恢复 | ✅ 5 视图实测 minmax 208/136/108/178px + 详细信息；重启后恢复上次视图（`settings.json`） | 已关闭 | 2026-12-11 |
-| BUG-019 | S2 | v1.0.1 / 常驻标签 | 常驻标签挤在窗口标题栏里，标签一多就把临时标签页挤没，且无法管理上百个标签 | 固定 8 个以上标签 | 标签订阅区与窗口标题栏共用一行，宽度被 `flex` 争抢；无溢出收纳机制 | 把常驻标签**移出标题栏**，新增独立「快捷标签栏」置于地址栏下方；超出宽度收纳进 `»` 溢出面板，面板带实时搜索 | ✅ 32 标签实测：11 个直接可见，`» 21` 收进溢出面板，面板搜索框实时过滤并可点击定位 | 已关闭 | 2026-12-11 |
-| BUG-020 | S3 | v1.0.1 / 侧栏 | 左侧导航栏宽度固定 216px 不可调；盘符条目双行显示（盘符 + 进度条 + 容量文字），信息冗余、占高度 | 拖动侧栏边缘 / 观察盘符条目 | 侧栏 `w-[216px]` 硬编码；盘符渲染包含进度条与容量副标题 | ① 侧栏与主区分界加 4px 拖拽热区，150~420px 可调并持久化；② 盘符改单行紧凑（彩色盘符图标 + 卷标），容量条只保留在「此电脑」主视图；③ 新增 `Ctrl+B` 一键显隐并持久化 | ✅ 拖拽 216→382px 生效并持久化；`Ctrl+B` 隐藏/展开生效；重启后宽度与显隐均恢复 | 已关闭 | 2026-12-11 |
-| BUG-021 | S3 | v1.0.1 / 视觉 | 图标为单色细线，选中态是厚边框，命令栏按钮带厚重外框胶囊，与 Win11 原生观感差距明显 | 对比 Win11 资源管理器 | 统一用 lucide 单线图标 + `border` 描边 + `bg-aura-active` 实心块；文件/文件夹/侧栏图标无色彩区分 | ① 自制彩色 Fluent SVG 图标（明黄双层文件夹 #F8D775/#E8B130、彩色侧栏图标、按类型区分的文件图标）；② 选中态改 Win11 冰蓝 `#CCE8FF`/`#E5F3FF` + `#99D1FF` 细边，悬浮 `#F2F8FF`；③ 命令栏按钮去掉边框胶囊，hover 才浮现浅灰圆角底 | ✅ 彩色 SVG 图标（文件夹 #F8D775/#E8B130）、冰蓝选中 `#CCE8FF`+`#99D1FF` 细边、工具栏无外框 | 已关闭 | 2026-12-11 |
-| BUG-022 | S2 | v1.1.0 / 设置持久化 | 视图模式、侧栏宽度、侧栏显隐在重启后全部丢失，设置被重置为默认值 | 1. 改视图为超大图标、拖宽侧栏、Ctrl+B 隐藏 2. 重启 3. 全部回到默认 | `useSettings` 的卸载清理直接 `write(settingsRef.current)`；React **StrictMode** 会「挂载→卸载→再挂载」，首次模拟卸载时异步读取尚未完成，`settingsRef` 仍是默认值，于是把用户配置覆盖成默认 | 新增 `loadedRef`，标记「已从磁盘加载完成」，卸载清理时若未加载完成则**直接跳过回写** | ✅ 已验证：340px + medium 视图重启后完整恢复 | 已关闭 | 2026-12-11 |
-| BUG-023 | S2 | v1.2.0 / 视图交互 | 图标大小只有 4 档离散跳变，无法像 Win11 那样 Ctrl+滚轮无级缩放；按住 Ctrl 滚轮会触发 Chromium 整页缩放，把工具栏和文字一起放大 | 1. 在文件区按住 Ctrl 滚轮 2. 观察界面整体被放大、工具栏变形 | ① `ViewMode` 只有离散枚举，无连续尺寸；② 渲染进程没有拦截 `wheel`，Chromium 默认的视觉缩放生效 | ① 新增连续 `iconSize`（32~256px）与预设档位（40/68/116/200）打通；② 文件视图容器挂 `wheel {passive:false}`，`ctrlKey` 时 `preventDefault()`；③ 主进程 `setVisualZoomLevelLimits(1,1)` 关闭窗口级视觉缩放；④ 仅 CSS 改尺寸，缩略图固定复用 256px 缓存，不重复请求主进程；⑤ 落盘 300ms 防抖 | ✅ 32→256px 连续缩放、工具栏不缩放、重启记忆 | 已关闭 | 2026-12-11 |
-| BUG-024 | S2 | v1.2.0 / 图标视图 | 超大图标下超长中英文文件名被截断成 2 行，选中后也看不全；卡片宽度固定，图标放大后文字区域没有变宽 | 1. 切超大图标 2. 放一个长文件名 3. 选中它 | `FileCard` 固定 `WebkitLineClamp: 2`；网格 `minmax` 用静态 `meta.minCol`，与 `iconSize` 无联动 | ① 卡片最小宽度改为 `iconSize + 32px`；② 行数规则：小/中 2 行、大 3 行、超大（≥160px）5 行；③ **选中态取消截断**（`line-clamp-none`），完整显示；④ `break-words` 保证中英文混排不撑破布局；⑤ 悬停 title 保留完整名称 | ✅ 超大图标 5 行；选中后 100% 完整显示 | 已关闭 | 2026-12-11 |
-| BUG-025 | S1 | v1.2.1 / 交互 | 无法用拖拽移动/复制文件：文件项不可拖、文件夹/侧栏/面包屑/快捷标签都不是投放目标；也不能从系统拖入或拖出到 PS/AI/微信 | 1. 选中多个文件尝试拖到子文件夹 2. 无任何拖拽反馈 3. 从桌面拖文件进窗口无反应 | 全链路缺失：视图项未设 `draggable`、各容器无 `dragover/drop`、无对外 `webUtils.getPathForFile` 与 `webContents.startDrag` 桥接 | ① 新增 `drag-store` 统一携带 `{paths, sourceDir}`；② 投放目标覆盖：子文件夹卡片/行、侧栏常用位置与盘符、面包屑上级、快捷标签；③ `Ctrl` 拖动=复制，悬停高亮 + 「移动到/复制到 XXX」气泡；④ 同目录/父进子 前置拦截 + 友好提示；⑤ 外部拖入走 `webUtils.getPathForFile` → `fs:copy`；⑥ 拖出到外部走 `webContents.startDrag({files, icon})`，以「拖出窗口边界」为触发边界，避免与内部 DnD 冲突 | ✅ 移动/Ctrl 复制/侧栏/面包屑/子文件夹/同目录拦截 全部实测通过（详见 v1.3.0 验证表） | 已关闭 | 2026-12-11 |
-| BUG-026 | S2 | v1.2.1 / 快捷标签 | 只能通过右键「钉为常驻标签」固定，无法把文件夹直接拖到快捷标签栏完成固定 | 1. 拖动文件夹到快捷标签栏 2. 无高亮、松手无反应 | 快捷标签栏只实现了标签间排序拖拽，未处理外部文件拖入 | ① 标签栏容器接收文件投放：文件夹 → 虚线蓝框高亮 + 「松手固定为快捷标签」；② 松手调用 `pinned.add`，重名时友好提示并高亮原标签；③ 非文件夹显示禁止光标 + 明确文案；④ 拖到已有标签上 = 移入该文件夹（与拖到空白处固定区分） | ✅ 拖文件夹到标签栏→固定（0→1）、拖到已有标签→移入、拖文件→禁止提示，全部通过 | 已关闭 | 2026-12-11 |
-| BUG-027 | S1 | v1.2.1 / 缩略图与图标 | `.psd/.ai/.pdf/.indd/.cdr` 等设计文件在图标视图下不显示预览，且无缩略图时显示错图标或灰白方块 | 1. 进入含 PSD/AI/PDF 的目录 2. 图标视图无预览 3. 详细信息视图图标错误 | ① `aura-file://` 只服务 9 种图片扩展名，其余一律 403；② 无系统缩略图时没有回退到真实关联图标；③ 缩略图无并发限流，上百个 PSD 同时解码会卡顿 | ① 取消扩展名白名单（改为「必须是已存在文件」+ 体积上限校验）；② 新增 `aura-file://icon/?p=` 走 `app.getFileIcon(path,{size:'large'})` 取 Windows 真实关联图标并按扩展名缓存；③ 主进程缩略图加**并发 4 的队列**与 **LRU 300** 缓存；④ 前端图标/列表统一请求系统图标，文件夹保留 Win11 明黄立体图标 | ✅ PSD/PDF/AI/CDR/XLSX 不再 403；16 项并发 256ms 全成功；PNG 出 256×192 真缩略图 | 已关闭 | 2026-12-11 |
-| BUG-028 | S1 | v1.3.0 / 拖拽 | 拖文件夹到快捷标签栏：蓝框与「松手固定为快捷标签」气泡都出现了，但松手后标签没生成（无 Toast、无落盘） | 1. 图标视图选中一个文件夹 2. 拖到快捷标签栏空白处 3. 看到气泡后松手 | **`dragstart` 里把 `effectAllowed` 设为 `'copyMove'`，而 `dragover` 里为「固定标签」设了 `dropEffect = 'link'`**。HTML5 DnD 规范要求 dropEffect 必须是 effectAllowed 的子集，`link ∉ copyMove` → 浏览器判定投放非法，**不派发 drop 事件**。此前自动化测试是手工 dispatch drop，绕过了效果协商，所以没暴露 | ① 固定标签改用 `dropEffect='copy'`，`effectAllowed='all'`；② `startItemDrag` 同时写入 `application/x-aura-drag` 与 `application/x-aura-paths`，drop 时可用 `getData` 兜底；③ `dragend` 只在真正结束后清理会话（不在 drop 前清）；④ `onDrop` 必做 `preventDefault + stopPropagation`，并分别给成功/失败 Toast | ✅ 实测 0→1，Toast「已固定快捷标签：设计资源」，写盘并重启保留；气泡 pointer-events:none | 已关闭 | 2026-12-11 |
-| BUG-029 | S1 | v1.3.0 / 图标 | ① `.xlsx/.txt/.ini/.7z/.eps` 等只有 32px 系统图标的文件被 `w-full h-full` 拉成 116~200px，严重马赛克；② `.lnk` 快捷方式显示空白纸张 | 1. 大/超大图标视图观察 Office/压缩包/文本文件 2. 观察桌面快捷方式 | ① 前端不区分缩略图与 32px 图标，统一 `object-contain + w-full`；② 主进程未解析 `.lnk`，`app.getFileIcon` 对 `.lnk` 只返回通用空白页图标 | ① 图标来源区分：缩略图铺满，位图图标按原尺寸 ≤1.5 倍居中（外框浅灰圆角卡片）；② 常见文档/压缩格式在无缩略图时改用**内置高清 SVG 图标**，绝不拉伸位图；③ `.lnk` 走 `shell.readShortcutLink` 取 `target`/`icon`，再 `createThumbnailFromPath(256)` → 失败回退 `getFileIcon(target)`；④ 快捷方式左下角叠加 Win11 箭头角标 | ✅ 常见格式全部走 SVG（img=0/svg=1）；`.lnk` 显示真实程序图标，限幅 72px + 箭头角标 | 已关闭 | 2026-12-11 |
-| BUG-030 | S1 | v1.3.2 / 文件传输 | 跨盘复制/移动数 GB 文件时窗口“未响应”，且全程无进度、无法取消 | 1. 选 2GB 文件 2. 从 D: 粘贴/拖到 H: 3. 观察窗口与任务管理器 | `fs-service.transfer()` 在主进程用 `fs.cpSync` / `fs.renameSync`（跨盘 EXDEV 后再 `cpSync`）整块同步拷贝，事件循环被独占数分钟；且没有进度事件与取消通道 | 新增 `worker_threads` 后台传输引擎：4MB 分块流式读写、SHA-256 校验后删源（跨盘移动降级）、共享内存取消标志、150ms 节流 IPC 进度事件；渲染进程新增 Win11 风格右下角进度卡片（可取消并清理残缺目标） | ✅ 已回归（详见 §4 v1.4.0 验证数据） | 已关闭 | 2026-12-11 |
-| BUG-031 | S1 | v1.3.2 / 大目录渲染 | 打开含 2000+ 项目的文件夹卡顿数秒~十几秒，滚动掉帧 | 1. 生成 1000~2000 文件目录 2. 打开并切换视图/滚动 | ① `FileList` 一次 map 全部条目，DOM 数千节点；② `readDir` 对所有条目一次性 `Promise.all(stat)`，快速切换目录不撤销旧扫描；③ 缩略图队列无作废机制，`nativeImage.createThumbnailFromPath` 对巨型 PSD 无有效超时，并发 4 仍会堵塞 Shell | ① 列表/网格按视口 + 上下 2 行缓冲虚拟滚动；② `readDir` 分批 64 + `setImmediate` 让出，目录请求版本号作废；③ 缩略图切换目录即清队列、1500ms 超时/大文件跳过、并发降至 3 | ✅ 已回归（详见 §4 v1.4.0 验证数据） | 已关闭 | 2026-12-11 |
-| BUG-032 | S1 | v1.3.2 / 删除 | 删除文件夹报英文 `删除失败：Failed to perform delete operation`；U 盘/禁用回收站分区无兜底 | 1. 删除普通中文路径文件夹 2. 删除 U 盘上文件夹 | ① `shell.trashItem` 收到未规范化的路径（尾部反斜杠/混合分隔符），失败后直接把 Electron 英文错误抛给 UI；② 未识别“分区不支持回收站”，违反可用性的同时也没有受控永久删除通道；③ 主进程缩略图缓存可能仍占用目标 | ① 调用前统一 `path.win32.resolve(path.win32.normalize(p))` 并清理缩略图缓存；② 按 `EBUSY/EPERM/EACCES/ENOENT/UNSUPPORTED` 分类翻译中文提示；③ 不支持回收站时前端二次确认，仅确认后走独立 IPC `fs:deletePermanently`；④ 多选逐项处理并汇总 | ✅ 已回归（详见 §4 v1.4.0 验证数据） | 已关闭 | 2026-12-11 |
+| 编号      | 严重度 | 模块               | 现象                                                                                                                     | 复现步骤                                                                     | 根因分析                                                                                                                                                                                                                                  | 修复方案                                                                                                                                                                                                                                                                        | 回归验证                                                                                   | 状态  | 登记日期       |
+| ------- | --- | ---------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | --- | ---------- |
+| BUG-001 | S1  | M1 / Electron 启动 | `npm run dev` 后 Electron 立即退出，报 `TypeError: Cannot read properties of undefined (reading 'requestSingleInstanceLock')` | 1. `npm install` 2. `npm run dev` 3. Electron 主进程启动即崩溃                   | 当前宿主环境注入了 `ELECTRON_RUN_AS_NODE=1`，导致 `electron.exe` 以纯 Node 模式运行，`require('electron')` 只返回二进制路径字符串，`app` / `BrowserWindow` 全部为 `undefined`                                                                                           | `scripts/dev.mjs` 启动 Electron 前从 `env` 中剔除 `ELECTRON_RUN_AS_NODE`                                                                                                                                                                                                           | ✅ 已验证：启动后窗口正常弹出，主进程正常运行                                                                | 已关闭 | 2026-12-10 |
+| BUG-002 | S1  | M1 / Electron 启动 | Electron 启动后反复输出 `GPU process exited unexpectedly: exit_code=5`，最终 `FATAL: GPU process isn't usable. Goodbye.` 进程退出    | 1. `npm run dev` 2. 窗口创建阶段崩溃                                             | 当前会话为受限桌面/远程环境，Chromium 独立 GPU 进程沙箱无法启动，GPU 进程连续失败触发 FATAL                                                                                                                                                                            | `electron/main.ts` 增加 GPU 兜底：`AURA_DISABLE_GPU=1` 或 RDP 会话（`SESSIONNAME` 以 RDP 开头）时自动 `app.disableHardwareAcceleration()` + `app.commandLine.appendSwitch('in-process-gpu')`。真机保留硬件加速                                                                                       | ✅ 已验证：降级后进程稳定运行 >15 分钟无崩溃                                                              | 已关闭 | 2026-12-10 |
+| BUG-003 | S2  | M1 / 页面加载        | 兼容模式下窗口能创建，但 `loadURL` / `loadFile` 全部 `ERR_FAILED (-2)`，只有 `data:` URL 能加载                                            | 1. 启动 Electron 2. 加载本地文件或 dev server                                     | 受限环境禁止 Chromium 启动渲染沙箱子进程，导致所有网络/文件协议加载失败                                                                                                                                                                                             | 增加显式开关 `AURA_NO_SANDBOX=1`：开启时 `appendSwitch('no-sandbox')` + `disable-gpu-sandbox`。**默认关闭，保持 Win11 桌面安全基线不变**                                                                                                                                                              | ✅ 已验证：开启后页面正常加载，界面渲染与 IPC 均正常                                                          | 已关闭 | 2026-12-10 |
+| BUG-004 | S3  | M1 / 开发模式        | `npm run dev` 报 `ERR_CONNECTION_REFUSED` 加载 `http://localhost:5273/`                                                   | 1. `npm run dev` 2. Electron 尝试加载 dev server                             | Vite 在 Windows 上可能只监听 IPv6 回环 `::1`，而 Electron/代理环境下 `localhost` 解析到 `127.0.0.1` 导致连接被拒绝                                                                                                                                              | `vite.config.ts` 显式设置 `server.host: '127.0.0.1'`；`dev.mjs` 使用 `server.resolvedUrls` 实际地址而非硬编码                                                                                                                                                                               | ✅ 已验证：日志显示 `http://127.0.0.1:5273/` 并加载成功                                              | 已关闭 | 2026-12-10 |
+| BUG-005 | S3  | M1 / 构建          | `npm run build` 报 `Invalid target "electron33" in "--target=electron33"`                                               | 1. `npm run build` 2. esbuild 编译主进程失败                                    | esbuild 0.24 不支持 `electron33` 作为 target 名                                                                                                                                                                                             | 改用 `node20`（Electron 33 内置 Node 20，语义等价）                                                                                                                                                                                                                                    | ✅ 已验证：主进程与 preload 构建成功                                                                | 已关闭 | 2026-12-10 |
+| BUG-006 | S4  | M1 / 构建          | Vite 构建输出 `MODULE_TYPELESS_PACKAGE_JSON` 警告，`postcss.config.js` 被重新解析为 ES module                                       | 1. `npm run build:renderer` 2. 观察警告                                      | `postcss.config.js` 使用 ESM `export default`，但 `package.json` 未声明 `"type": "module"`                                                                                                                                                   | 改为 CommonJS `module.exports`，避免新增 `type: module` 影响主进程 CJS 产物                                                                                                                                                                                                               | ✅ 已验证：构建无该警告                                                                           | 已关闭 | 2026-12-10 |
+| BUG-007 | S1  | M2 / 缩略图         | 大图标视图下图片全部加载失败，回退为占位图标；主进程日志 `stat '\\d\AuraExplorer...\test0.png'`                                                    | 1. 打开含图片的文件夹 2. 切到大图标视图 3. 缩略图全部不显示                                      | **URL 解析歧义**：`aura-file://D:/a.png` 中 `D:` 被 WHATWG URL 解析为 hostname 并小写化为 `d`，冒号被丢弃，路径退化为 `\\d\...` 无效路径。中途还误用了 `net.fetch(file://)`（在协议处理器内不可靠，报 `ERR_FILE_NOT_FOUND`）                                                              | 改用 **query 传参**彻底规避路径/主机歧义：`aura-file://thumb/?p=<encodeURIComponent(absPath)>`；协议内从 `searchParams.get('p')` 取路径，并用 `createReadStream` 直接返回文件流（替代 `net.fetch`）                                                                                                              | ✅ 已验证：3 张测试图 `naturalWidth > 0`，`schemes=["aura-file"]`，`failed=0`                     | 已关闭 | 2026-12-10 |
+| BUG-008 | S3  | M2 / 导航栏         | 深层路径下 `C:\Users\Administrator\Documents` 的面包屑只显示「此电脑」和末段，中间层级消失                                                        | 1. 进入任意 3 层以上目录 2. 观察面包屑                                                 | 面包屑容器使用 Flex 布局，中间分段未加 `shrink-0`，空间不足时被压缩为 0 宽度（视觉上"消失"）；容器还是 `overflow-hidden` 无法滚动                                                                                                                                                 | 分段容器与按钮均加 `shrink-0`；容器改 `overflow-x-auto scrollbar-none`；新增 `useEffect` 在路径变化时把滚动位置推到最右，保证当前层可见                                                                                                                                                                            | ✅ 已验证：5 段全部可见，宽度 50/23/43/88/77px，`allVisible=true`                                    | 已关闭 | 2026-12-10 |
+| BUG-009 | S3  | M3 / 常驻标签        | 导航栏图钉按钮在「已固定」态显示的是 `PinOff`（拔掉图钉）图标，语义与实际状态相反                                                                          | 1. 钉住当前文件夹 2. 观察导航栏按钮图标                                                  | 实现时误将 `PinOff` 理解为「已固定」，实际它是「取消固定」语义                                                                                                                                                                                                  | 改为 `Pin` + `fill-aura-accent`（实心图钉）+ 蓝色高亮，移除 `PinOff` 引用                                                                                                                                                                                                                    | ✅ 已验证：已固定态为实心蓝色图钉，截图确认                                                                 | 已关闭 | 2026-12-10 |
+| BUG-010 | S3  | M4 / 拼图预览        | 拼图预览区只能看到前 2 张图，剩余图片被容器裁切，用户无法确认拼图结果                                                                                   | 1. 打开含 3 张图的文件夹 2. 点「一键拼图」3. 观察右侧预览                                      | Canvas 只设了 `max-w-full`，高度未受约束，容器 `overflow-auto` 直接裁切超出部分；且外层是 `items-start` 而非居中                                                                                                                                                    | Canvas 改为 `max-h-full max-w-full` + `object-contain`，外层改为 `flex h-full items-center justify-center`，让整张图等比缩放进容器                                                                                                                                                             | ✅ 已验证：3 张图 / 2 列布局完整可见，含文件名                                                            | 已关闭 | 2026-12-11 |
+| BUG-011 | S2  | M5 / 批量重命名       | 三个文件里只有 `b.txt` 需要改名，但磁盘结果变成 `a (1).txt`、`a.txt`、`c (1).txt` —— 未变更的 `c.txt` 被误加序号                                     | 1. 目录内建 a.txt/b.txt/c.txt 2. 全选 → 批量重命名 → 查找 `b` 替换为 `a` 3. 确认执行         | `uniqueTarget` 里用 `fs.existsSync(full)` 判断冲突，但文件**自己**的路径当然存在，于是未变更的 `c.txt` 也被判定为冲突并追加 `(1)`                                                                                                                                         | 给 `uniqueTarget` 增加 `selfPath` 参数，先判断「目标 === 自己原名」直接放行；调用处改用 `toLowerCase()` 比较，兼容 Windows 大小写不敏感                                                                                                                                                                           | ✅ 已验证：`a.txt→a.txt [不变]`、`b.txt→a (1).txt [已避让]`、`c.txt→c.txt [不变]`，磁盘完全一致，`renamed=1` | 已关闭 | 2026-12-11 |
+| BUG-012 | S3  | M5 / 批量重命名       | 预览只显示「自动避让」，不告诉用户最终会叫 `a (1).txt`，执行结果与心理预期不符                                                                          | 1. 批量重命名制造重名 2. 观察预览列                                                    | 预览侧只做了「是否冲突」布尔判定，没有复现主进程 `uniqueTarget` 的序号生成逻辑                                                                                                                                                                                       | 预览改为完整模拟：引入 `existingNames`（目录全部文件名），按主进程同款规则算出**最终文件名**并直接展示；冲突项标「已避让」                                                                                                                                                                                                     | ✅ 已验证：预览 `b.txt → a (1).txt [已避让]` 与磁盘结果一致                                             | 已关闭 | 2026-12-11 |
+| BUG-013 | S1  | M5 / 打包          | 打包后的 `AuraExplorer.exe` 双击/命令行启动立即退出（exit=0），无窗口、无日志、无 trace 文件                                                        | 1. `npm run dist` 2. 运行 `release/win-unpacked/AuraExplorer.exe` 3. 进程数 0 | **环境残留 `ELECTRON_RUN_AS_NODE=1`**：该变量让 electron.exe 以纯 Node 模式运行，不会初始化 Chromium/窗口，主进程 `import { app } from 'electron'` 得到路径字符串，`app.getVersion()` 立即抛错退出                                                                             | 清除该环境变量后正常。为保证可诊断性，主进程新增 `AURA_TRACE=<file>` 启动追踪（打包版无控制台，此前完全静默）                                                                                                                                                                                                           | ✅ 已验证：trace 记录 `version=1.0.0` + `window created`，截图 1180×760 渲染完整                     | 已关闭 | 2026-12-11 |
+| BUG-014 | S1  | v1.0.0 / 目录读取    | 点击自定义常驻标签后长时间停留在「正在读取…」，肉眼等待 1~2 秒才出文件列表                                                                               | 1. 打开含 60+ 条目的文件夹 2. 钉为常驻标签 3. 切到别的目录再点该标签                               | **`fs-service.isWindowsHidden()` 对每个目录条目同步调用一次 `execFileSync('attrib', ...)`** —— 即每读一个目录就串行拉起 N 个 `attrib.exe` 子进程。实测 61 条目 = **2080ms**。另外点击常驻标签时先 `pinned:validate`（stat）再 `fs:readDir`，多一次串行 IPC 往返                               | ① 删除逐条 `attrib`，改为**每目录单次** `attrib "<dir>\\*" /d`（45ms）+ `TextDecoder('gbk')` 正确解码中文名 + 60s TTL 缓存 + 300ms 超时兜底；② `readDir` 改异步：`fs.promises.readdir(withFileTypes)` + 并发 `stat`；③ 点击常驻标签直接 `navigate`，靠 `ENOENT` 触发失效提示，去掉独立 validate 往返；④ 渲染进程加 15 目录 SWR 缓存，命中即 0ms 出内容 | ✅ 实测 **2080ms → 冷读 7~~39ms / 缓存命中 0.6~~0.7ms**（详见下方 v1.0.1 验证表）                        | 已关闭 | 2026-12-11 |
+| BUG-015 | S1  | v1.0.0 / 标题栏     | 窗口无法拖动，只能最大化/最小化/关闭；标题栏大空白区按左键无反应                                                                                      | 1. 启动 v1.0.0 2. 按住标题栏空白处拖动 3. 窗口不动                                       | `TitleBar` 中标签页容器同时写了 `flex-1` 与 `app-no-drag`，该容器占满 `+` 号右侧全部剩余宽度并被标记为不可拖拽，把整片空白区从拖拽区里挖掉了；同时缺少空白处双击最大化                                                                                                                               | ① 移除 `flex-1` 容器上的 `app-no-drag`，改由它继承父级 `drag`；② 仅给**具体标签项 / `+` / 三个窗口按钮**逐个加 `app-no-drag`；③ 保留窗口控制按钮容器为 `no-drag`；④ 标题栏空白处 `onDoubleClick` 切换最大化；⑤ CSS 同时输出 `-webkit-app-region` 与 `app-region`，并加 `!important` 防止被覆盖                                                   | ✅ 打包 exe 实测计算样式：标题栏/应用名/空白区 `drag`，标签/`+`/窗口按钮 `no-drag`                               | 已关闭 | 2026-12-11 |
+| BUG-016 | S1  | v1.0.1 / 缩略图     | 打开含大图（几 MB JPG/PSD 同目录大图）的文件夹时明显卡顿，滚动掉帧，内存飙升                                                                           | 1. 进入含多张 3~8MB 大图的目录 2. 切大图标视图 3. 滚动                                     | `aura-file://` 协议直接 `createReadStream` 返回**完整原图**，Chromium 每次都要解码数 MB 位图；渲染进程同时持有 N 张大图解码结果，无上限、无缓存淘汰                                                                                                                                 | ① 主进程改用 `nativeImage.createThumbnailFromPath(p,{width:256,height:256})` 生成 256px 缩略图（失败回退 `createFromPath().resize()`）；② 新增 LRU 内存缓存（200 张，按路径+尺寸）；③ 响应改为 PNG buffer，`Cache-Control: max-age`；④ 前端 `<img loading="lazy" decoding="async">`                                  | ✅ 实测：3000×2000 原图 → 缩略图 **256×171**，首解 8.6ms，二次命中 LRU **0.1ms**                        | 已关闭 | 2026-12-11 |
+| BUG-017 | S1  | v1.0.1 / 渲染      | 点击选中单个文件时整页上百个列表项全部重绘，选中反馈有可感知延迟                                                                                       | 1. 进入 100+ 条目目录 2. 单击任一文件 3. 观察选中高亮延迟                                    | `FileList` 内联 map 渲染行/卡片，`selected` Set 变化导致父组件重渲染时所有子项 props 引用变化，无一被 `React.memo` 拦截；行内还内联了闭包与计算                                                                                                                                    | 拆出 `FileRow` / `FileCard` 两个 `React.memo` 组件，props 只传 `entry / isSelected / isRenaming` 等标量与稳定回调；`formatDate/describeType/formatSize` 用 `useMemo` 按 entry 缓存                                                                                                                | ✅ 已拆 `FileRow` / `FileCard` 两个 memo 组件，props 仅标量 + 稳定回调；切 `Set` 只重绘变化项                 | 已关闭 | 2026-12-11 |
+| BUG-018 | S2  | v1.0.1 / 视图      | 只有「详细信息 / 大图标」两种视图，与 Win11 的 5 种视图不一致；视图选择重启后丢失                                                                        | 切换视图                                                                     | `ViewMode` 类型只有 `'list' \| 'grid'`；视图状态存于 TabState 内存，未落盘                                                                                                                                                                             | 扩展为 `details / small / medium / large / extraLarge` 五档；工具栏改为「查看 ▾」下拉；视图选择写入 `settings.json` 并重启恢复                                                                                                                                                                           | ✅ 5 视图实测 minmax 208/136/108/178px + 详细信息；重启后恢复上次视图（`settings.json`）                    | 已关闭 | 2026-12-11 |
+| BUG-019 | S2  | v1.0.1 / 常驻标签    | 常驻标签挤在窗口标题栏里，标签一多就把临时标签页挤没，且无法管理上百个标签                                                                                  | 固定 8 个以上标签                                                               | 标签订阅区与窗口标题栏共用一行，宽度被 `flex` 争抢；无溢出收纳机制                                                                                                                                                                                                 | 把常驻标签**移出标题栏**，新增独立「快捷标签栏」置于地址栏下方；超出宽度收纳进 `»` 溢出面板，面板带实时搜索                                                                                                                                                                                                                  | ✅ 32 标签实测：11 个直接可见，`» 21` 收进溢出面板，面板搜索框实时过滤并可点击定位                                       | 已关闭 | 2026-12-11 |
+| BUG-020 | S3  | v1.0.1 / 侧栏      | 左侧导航栏宽度固定 216px 不可调；盘符条目双行显示（盘符 + 进度条 + 容量文字），信息冗余、占高度                                                                 | 拖动侧栏边缘 / 观察盘符条目                                                          | 侧栏 `w-[216px]` 硬编码；盘符渲染包含进度条与容量副标题                                                                                                                                                                                                    | ① 侧栏与主区分界加 4px 拖拽热区，150~420px 可调并持久化；② 盘符改单行紧凑（彩色盘符图标 + 卷标），容量条只保留在「此电脑」主视图；③ 新增 `Ctrl+B` 一键显隐并持久化                                                                                                                                                                          | ✅ 拖拽 216→382px 生效并持久化；`Ctrl+B` 隐藏/展开生效；重启后宽度与显隐均恢复                                     | 已关闭 | 2026-12-11 |
+| BUG-021 | S3  | v1.0.1 / 视觉      | 图标为单色细线，选中态是厚边框，命令栏按钮带厚重外框胶囊，与 Win11 原生观感差距明显                                                                          | 对比 Win11 资源管理器                                                           | 统一用 lucide 单线图标 + `border` 描边 + `bg-aura-active` 实心块；文件/文件夹/侧栏图标无色彩区分                                                                                                                                                                 | ① 自制彩色 Fluent SVG 图标（明黄双层文件夹 #F8D775/#E8B130、彩色侧栏图标、按类型区分的文件图标）；② 选中态改 Win11 冰蓝 `#CCE8FF`/`#E5F3FF` + `#99D1FF` 细边，悬浮 `#F2F8FF`；③ 命令栏按钮去掉边框胶囊，hover 才浮现浅灰圆角底                                                                                                                | ✅ 彩色 SVG 图标（文件夹 #F8D775/#E8B130）、冰蓝选中 `#CCE8FF`+`#99D1FF` 细边、工具栏无外框                    | 已关闭 | 2026-12-11 |
+| BUG-022 | S2  | v1.1.0 / 设置持久化   | 视图模式、侧栏宽度、侧栏显隐在重启后全部丢失，设置被重置为默认值                                                                                       | 1. 改视图为超大图标、拖宽侧栏、Ctrl+B 隐藏 2. 重启 3. 全部回到默认                               | `useSettings` 的卸载清理直接 `write(settingsRef.current)`；React **StrictMode** 会「挂载→卸载→再挂载」，首次模拟卸载时异步读取尚未完成，`settingsRef` 仍是默认值，于是把用户配置覆盖成默认                                                                                                 | 新增 `loadedRef`，标记「已从磁盘加载完成」，卸载清理时若未加载完成则**直接跳过回写**                                                                                                                                                                                                                          | ✅ 已验证：340px + medium 视图重启后完整恢复                                                         | 已关闭 | 2026-12-11 |
+| BUG-023 | S2  | v1.2.0 / 视图交互    | 图标大小只有 4 档离散跳变，无法像 Win11 那样 Ctrl+滚轮无级缩放；按住 Ctrl 滚轮会触发 Chromium 整页缩放，把工具栏和文字一起放大                                        | 1. 在文件区按住 Ctrl 滚轮 2. 观察界面整体被放大、工具栏变形                                     | ① `ViewMode` 只有离散枚举，无连续尺寸；② 渲染进程没有拦截 `wheel`，Chromium 默认的视觉缩放生效                                                                                                                                                                       | ① 新增连续 `iconSize`（32~256px）与预设档位（40/68/116/200）打通；② 文件视图容器挂 `wheel {passive:false}`，`ctrlKey` 时 `preventDefault()`；③ 主进程 `setVisualZoomLevelLimits(1,1)` 关闭窗口级视觉缩放；④ 仅 CSS 改尺寸，缩略图固定复用 256px 缓存，不重复请求主进程；⑤ 落盘 300ms 防抖                                                      | ✅ 32→256px 连续缩放、工具栏不缩放、重启记忆                                                            | 已关闭 | 2026-12-11 |
+| BUG-024 | S2  | v1.2.0 / 图标视图    | 超大图标下超长中英文文件名被截断成 2 行，选中后也看不全；卡片宽度固定，图标放大后文字区域没有变宽                                                                     | 1. 切超大图标 2. 放一个长文件名 3. 选中它                                               | `FileCard` 固定 `WebkitLineClamp: 2`；网格 `minmax` 用静态 `meta.minCol`，与 `iconSize` 无联动                                                                                                                                                     | ① 卡片最小宽度改为 `iconSize + 32px`；② 行数规则：小/中 2 行、大 3 行、超大（≥160px）5 行；③ **选中态取消截断**（`line-clamp-none`），完整显示；④ `break-words` 保证中英文混排不撑破布局；⑤ 悬停 title 保留完整名称                                                                                                                        | ✅ 超大图标 5 行；选中后 100% 完整显示                                                               | 已关闭 | 2026-12-11 |
+| BUG-025 | S1  | v1.2.1 / 交互      | 无法用拖拽移动/复制文件：文件项不可拖、文件夹/侧栏/面包屑/快捷标签都不是投放目标；也不能从系统拖入或拖出到 PS/AI/微信                                                       | 1. 选中多个文件尝试拖到子文件夹 2. 无任何拖拽反馈 3. 从桌面拖文件进窗口无反应                             | 全链路缺失：视图项未设 `draggable`、各容器无 `dragover/drop`、无对外 `webUtils.getPathForFile` 与 `webContents.startDrag` 桥接                                                                                                                               | ① 新增 `drag-store` 统一携带 `{paths, sourceDir}`；② 投放目标覆盖：子文件夹卡片/行、侧栏常用位置与盘符、面包屑上级、快捷标签；③ `Ctrl` 拖动=复制，悬停高亮 + 「移动到/复制到 XXX」气泡；④ 同目录/父进子 前置拦截 + 友好提示；⑤ 外部拖入走 `webUtils.getPathForFile` → `fs:copy`；⑥ 拖出到外部走 `webContents.startDrag({files, icon})`，以「拖出窗口边界」为触发边界，避免与内部 DnD 冲突    | ✅ 移动/Ctrl 复制/侧栏/面包屑/子文件夹/同目录拦截 全部实测通过（详见 v1.3.0 验证表）                                   | 已关闭 | 2026-12-11 |
+| BUG-026 | S2  | v1.2.1 / 快捷标签    | 只能通过右键「钉为常驻标签」固定，无法把文件夹直接拖到快捷标签栏完成固定                                                                                   | 1. 拖动文件夹到快捷标签栏 2. 无高亮、松手无反应                                              | 快捷标签栏只实现了标签间排序拖拽，未处理外部文件拖入                                                                                                                                                                                                            | ① 标签栏容器接收文件投放：文件夹 → 虚线蓝框高亮 + 「松手固定为快捷标签」；② 松手调用 `pinned.add`，重名时友好提示并高亮原标签；③ 非文件夹显示禁止光标 + 明确文案；④ 拖到已有标签上 = 移入该文件夹（与拖到空白处固定区分）                                                                                                                                               | ✅ 拖文件夹到标签栏→固定（0→1）、拖到已有标签→移入、拖文件→禁止提示，全部通过                                             | 已关闭 | 2026-12-11 |
+| BUG-027 | S1  | v1.2.1 / 缩略图与图标  | `.psd/.ai/.pdf/.indd/.cdr` 等设计文件在图标视图下不显示预览，且无缩略图时显示错图标或灰白方块                                                           | 1. 进入含 PSD/AI/PDF 的目录 2. 图标视图无预览 3. 详细信息视图图标错误                           | ① `aura-file://` 只服务 9 种图片扩展名，其余一律 403；② 无系统缩略图时没有回退到真实关联图标；③ 缩略图无并发限流，上百个 PSD 同时解码会卡顿                                                                                                                                                | ① 取消扩展名白名单（改为「必须是已存在文件」+ 体积上限校验）；② 新增 `aura-file://icon/?p=` 走 `app.getFileIcon(path,{size:'large'})` 取 Windows 真实关联图标并按扩展名缓存；③ 主进程缩略图加**并发 4 的队列**与 **LRU 300** 缓存；④ 前端图标/列表统一请求系统图标，文件夹保留 Win11 明黄立体图标                                                                    | ✅ PSD/PDF/AI/CDR/XLSX 不再 403；16 项并发 256ms 全成功；PNG 出 256×192 真缩略图                       | 已关闭 | 2026-12-11 |
+| BUG-028 | S1  | v1.3.0 / 拖拽      | 拖文件夹到快捷标签栏：蓝框与「松手固定为快捷标签」气泡都出现了，但松手后标签没生成（无 Toast、无落盘）                                                                 | 1. 图标视图选中一个文件夹 2. 拖到快捷标签栏空白处 3. 看到气泡后松手                                  | **`dragstart` 里把 `effectAllowed` 设为 `'copyMove'`，而 `dragover` 里为「固定标签」设了 `dropEffect = 'link'`**。HTML5 DnD 规范要求 dropEffect 必须是 effectAllowed 的子集，`link ∉ copyMove` → 浏览器判定投放非法，**不派发 drop 事件**。此前自动化测试是手工 dispatch drop，绕过了效果协商，所以没暴露 | ① 固定标签改用 `dropEffect='copy'`，`effectAllowed='all'`；② `startItemDrag` 同时写入 `application/x-aura-drag` 与 `application/x-aura-paths`，drop 时可用 `getData` 兜底；③ `dragend` 只在真正结束后清理会话（不在 drop 前清）；④ `onDrop` 必做 `preventDefault + stopPropagation`，并分别给成功/失败 Toast                 | ✅ 实测 0→1，Toast「已固定快捷标签：设计资源」，写盘并重启保留；气泡 pointer-events:none                            | 已关闭 | 2026-12-11 |
+| BUG-029 | S1  | v1.3.0 / 图标      | ① `.xlsx/.txt/.ini/.7z/.eps` 等只有 32px 系统图标的文件被 `w-full h-full` 拉成 116~200px，严重马赛克；② `.lnk` 快捷方式显示空白纸张                  | 1. 大/超大图标视图观察 Office/压缩包/文本文件 2. 观察桌面快捷方式                                | ① 前端不区分缩略图与 32px 图标，统一 `object-contain + w-full`；② 主进程未解析 `.lnk`，`app.getFileIcon` 对 `.lnk` 只返回通用空白页图标                                                                                                                                | ① 图标来源区分：缩略图铺满，位图图标按原尺寸 ≤1.5 倍居中（外框浅灰圆角卡片）；② 常见文档/压缩格式在无缩略图时改用**内置高清 SVG 图标**，绝不拉伸位图；③ `.lnk` 走 `shell.readShortcutLink` 取 `target`/`icon`，再 `createThumbnailFromPath(256)` → 失败回退 `getFileIcon(target)`；④ 快捷方式左下角叠加 Win11 箭头角标                                             | ✅ 常见格式全部走 SVG（img=0/svg=1）；`.lnk` 显示真实程序图标，限幅 72px + 箭头角标                              | 已关闭 | 2026-12-11 |
+| BUG-030 | S1  | v1.3.2 / 文件传输    | 跨盘复制/移动数 GB 文件时窗口“未响应”，且全程无进度、无法取消                                                                                     | 1. 选 2GB 文件 2. 从 D: 粘贴/拖到 H: 3. 观察窗口与任务管理器                               | `fs-service.transfer()` 在主进程用 `fs.cpSync` / `fs.renameSync`（跨盘 EXDEV 后再 `cpSync`）整块同步拷贝，事件循环被独占数分钟；且没有进度事件与取消通道                                                                                                                       | 新增 `worker_threads` 后台传输引擎：4MB 分块流式读写、SHA-256 校验后删源（跨盘移动降级）、共享内存取消标志、150ms 节流 IPC 进度事件；渲染进程新增 Win11 风格右下角进度卡片（可取消并清理残缺目标）                                                                                                                                                   | ✅ 已回归（详见 §4 v1.4.0 验证数据）                                                               | 已关闭 | 2026-12-11 |
+| BUG-031 | S1  | v1.3.2 / 大目录渲染   | 打开含 2000+ 项目的文件夹卡顿数秒~十几秒，滚动掉帧                                                                                          | 1. 生成 1000~2000 文件目录 2. 打开并切换视图/滚动                                       | ① `FileList` 一次 map 全部条目，DOM 数千节点；② `readDir` 对所有条目一次性 `Promise.all(stat)`，快速切换目录不撤销旧扫描；③ 缩略图队列无作废机制，`nativeImage.createThumbnailFromPath` 对巨型 PSD 无有效超时，并发 4 仍会堵塞 Shell                                                              | ① 列表/网格按视口 + 上下 2 行缓冲虚拟滚动；② `readDir` 分批 64 + `setImmediate` 让出，目录请求版本号作废；③ 缩略图切换目录即清队列、1500ms 超时/大文件跳过、并发降至 3                                                                                                                                                              | ✅ 已回归（详见 §4 v1.4.0 验证数据）                                                               | 已关闭 | 2026-12-11 |
+| BUG-032 | S1  | v1.3.2 / 删除      | 删除文件夹报英文 `删除失败：Failed to perform delete operation`；U 盘/禁用回收站分区无兜底                                                      | 1. 删除普通中文路径文件夹 2. 删除 U 盘上文件夹                                             | ① `shell.trashItem` 收到未规范化的路径（尾部反斜杠/混合分隔符），失败后直接把 Electron 英文错误抛给 UI；② 未识别“分区不支持回收站”，违反可用性的同时也没有受控永久删除通道；③ 主进程缩略图缓存可能仍占用目标                                                                                                            | ① 调用前统一 `path.win32.resolve(path.win32.normalize(p))` 并清理缩略图缓存；② 按 `EBUSY/EPERM/EACCES/ENOENT/UNSUPPORTED` 分类翻译中文提示；③ 不支持回收站时前端二次确认，仅确认后走独立 IPC `fs:deletePermanently`；④ 多选逐项处理并汇总                                                                                          | ✅ 已回归（详见 §4 v1.4.0 验证数据）                                                               | 已关闭 | 2026-12-11 |
+| BUG-033 | S1  | v1.4.0 / 安装包 | 运行 `AuraExplorer-1.4.0-setup.exe` 弹出「AuraExplorer 无法关闭。请手动关闭它，然后单击重试以继续。」并永久阻塞安装；但任务管理器「详细信息」中**没有任何** `AuraExplorer.exe` 进程，只有安装包自身在运行 | 1. 运行 setup 安装包 2. 弹出「无法关闭」 3. 任务管理器确认无主程序进程，安装无法继续 | ① electron-builder 默认 `CHECK_APP_RUNNING` 用 `tasklist /FI "IMAGENAME eq AuraExplorer.exe" \| find.exe` **只看 find 退出码，不看进程状态**；② Windows 存在「进程已退出、内核对象未回收」的残留记录（`ThreadCount=0`、`STATUS=UNKNOWN`，任务管理器不可见，`taskkill` 返回「拒绝访问」）；③ 该记录照样被 tasklist 列出 → 误判为主程序运行 → taskkill 反复失败 → `MessageBox appCannotBeClosed` + `Quit` 中止安装；④ 安装包产物名 `AuraExplorer-1.4.0-setup.exe` 与主程序 `AuraExplorer.exe` 前缀相近，也加剧了映像名混淆的排查难度 | ① 新增 `build/installer.nsh` 注入 `customCheckAppRunning`，覆盖默认实现；② 查询与结束进程均严格限定精确映像名 `AuraExplorer.exe`（用字面量，避免与 `Setup-AuraExplorer-*.exe`／卸载器混淆）；③ 查到即 `taskkill /F /T` 关闭，**关闭后复查**：已消失→继续；仍存在→判定为 taskkill 都认不出的残留记录，直接放行安装；④ 最多 3 轮有界重试，**任何情况都不再弹「无法关闭」、不再 Quit**；⑤ 产物改名为 `Setup-AuraExplorer-${version}.exe`，`win.executableName` 显式设为纯英文 `AuraExplorer`；⑥ 同步加固主进程退出：`before-quit` 先 `preventDefault`，清缩略图队列 → 终止全部 `worker_threads`（单项 800ms 上限）→ `app.exit(0)`，另有 1500ms 看门狗兜底，`withTimeout`/`attrib` 定时器全部 `unref()` | ✅ A/B 实测：对照包（无自定义脚本）`/S` 安装**稳定 exit=2**（失败路径）；修复包**稳定 exit=0**，静默安装 4.2s、覆盖安装 5.6s 完成，全程无弹窗。详见 §4 v1.4.1 验证数据 | 已关闭 | 2026-12-11 |
 
 ---
 
@@ -82,88 +86,50 @@
 
 > 当缺陷较复杂时，在下方新增详情卡，格式如下。简单缺陷只填上表即可。
 
-<!--
-### BUG-001 · <一句话现象>
-
-- **严重度**：S2
-- **模块**：M2 / 文件浏览
-- **发现版本**：v0.2.0
-- **登记日期**：2026-12-xx
-- **状态**：待修复
-
-**现象**
-
-描述用户实际看到的表现。
-
-**复现步骤**
-
-1. 打开 AuraExplorer
-2. 进入 `D:\测试`
-3. ……
-
-**期望行为**
-
-**实际行为**
-
-**根因分析**
-
-定位到具体文件与代码行，说明为什么会产生该现象。
-
-**修复方案**
-
-说明改法，涉及文件清单。
-
-**回归验证**
-
-- [ ] 按复现步骤验证通过
-- [ ] 相邻功能未回归
-- [ ] 已补充/更新自动化或手工检查项
--->
-
 ---
 
 ## 4. 统计看板
 
-| 指标 | 数值 |
-| --- | --- |
-| 累计登记 | 32 |
-| 已关闭 | 32 |
-| 未关闭 | 0 |
-| S1 未关闭 | 0 |
-| S2 未关闭 | 0 |
+| 指标     | 数值    |
+| ------ | ----- |
+| 累计登记   | 33    |
+| 已关闭    | 33    |
+| 未关闭    | 0     |
+| S1 未关闭 | 0     |
+| S2 未关闭 | 0     |
 | 平均修复时长 | 同日内完成 |
 
 ### 本里程碑缺陷分布（M5）
 
-| 类型 | 数量 | 编号 |
-| --- | --- | --- |
-| 逻辑缺陷 | 2 | BUG-011（未变更文件被误加序号）、BUG-012（预览与执行不一致） |
-| 环境/打包问题 | 1 | BUG-013（启动即退出，环境变量导致） |
-| 里程碑状态 | — | **v1.0.0 发布时未关闭缺陷 0** |
+| 类型      | 数量 | 编号                                    |
+| ------- | -- | ------------------------------------- |
+| 逻辑缺陷    | 2  | BUG-011（未变更文件被误加序号）、BUG-012（预览与执行不一致） |
+| 环境/打包问题 | 1  | BUG-013（启动即退出，环境变量导致）                 |
+| 里程碑状态   | —  | **v1.0.0 发布时未关闭缺陷 0**                 |
 
-> BUG-011 与 BUG-012 同源：批量重命名的「冲突避让」是唯一需要同时满足
-> 「不覆盖他人」「不加序号到自己」「预览即结果」三者的地方，仅靠布尔冲突标记无法表达，
+> BUG-011 与 BUG-012 同源：批量重命名的「冲突避让」是唯一需要同时满足  
+> 「不覆盖他人」「不加序号到自己」「预览即结果」三者的地方，仅靠布尔冲突标记无法表达，  
 > 最终统一为「预览与主进程共用同一套最终名推导算法」才彻底收敛。
 
 ### 本里程碑缺陷分布（v1.0.1 修复版）
 
-| 类型 | 数量 | 编号 |
-| --- | --- | --- |
-| 性能缺陷 | 1 | BUG-014（每项启动子进程，2080ms） |
-| 交互缺陷 | 1 | BUG-015（标题栏空白区不可拖动） |
-| 状态 | — | 两者均为**真实用户安装后反馈**，v1.0.1 已修复 |
+| 类型   | 数量 | 编号                           |
+| ---- | -- | ---------------------------- |
+| 性能缺陷 | 1  | BUG-014（每项启动子进程，2080ms）      |
+| 交互缺陷 | 1  | BUG-015（标题栏空白区不可拖动）          |
+| 状态   | —  | 两者均为**真实用户安装后反馈**，v1.0.1 已修复 |
 
-> BUG-014 的教训：任何"逐条目调用外部进程"的写法都会随目录规模线性劣化，
+> BUG-014 的教训：任何"逐条目调用外部进程"的写法都会随目录规模线性劣化，  
 > 主进程热路径里只允许 O(1) 次子进程调用，且必须缓存。
 
 ### 全项目缺陷总览（v1.0.1）
 
-| 严重度 | 累计 | 已关闭 |
-| --- | --- | --- |
-| S1（致命） | 5 | 5 |
-| S2（严重） | 2 | 2 |
-| S3（一般） | 8 | 8 |
-| S4（轻微） | 1 | 1 |
+| 严重度    | 累计     | 已关闭    |
+| ------ | ------ | ------ |
+| S1（致命） | 5      | 5      |
+| S2（严重） | 2      | 2      |
+| S3（一般） | 8      | 8      |
+| S4（轻微） | 1      | 1      |
 | **合计** | **15** | **15** |
 
 > v1.0.1 交付时**未关闭缺陷 0**，无已知阻塞问题。
@@ -172,72 +138,72 @@
 
 **BUG-014 目录读取耗时（打包版 exe 内实测）**
 
-| 场景 | v1.0.0（修复前） | v1.0.1（修复后） | 提升 |
-| --- | --- | --- | --- |
-| 桌面 109 条目 · 隐藏属性检测 | 2080 ms（61 条目逐条 attrib） | 单次 attrib 45 ms（缓存 60s） | ~46× |
-| 目录读取 IPC · 冷（首次，含 attrib） | ~2100 ms | **36.9 ~ 39.2 ms** | ~55× |
-| 目录读取 IPC · 热（缓存命中） | ~2100 ms | **1.7 ~ 6.0 ms** | ~350× |
-| 点击常驻标签 → 内容出现（SWR 命中） | 1~2 s + 「正在读取…」 | **0.6 ~ 0.7 ms**，无 loading 态 | 肉眼秒开 |
-| 点击常驻标签 → 内容出现（无缓存） | 1~2 s | ≤ 40 ms | 25×+ |
+| 场景                        | v1.0.0（修复前）             | v1.0.1（修复后）                  | 提升    |
+| ------------------------- | ----------------------- | ---------------------------- | ----- |
+| 桌面 109 条目 · 隐藏属性检测        | 2080 ms（61 条目逐条 attrib） | 单次 attrib 45 ms（缓存 60s）      | ~46×  |
+| 目录读取 IPC · 冷（首次，含 attrib） | ~2100 ms                | **36.9 ~ 39.2 ms**           | ~55×  |
+| 目录读取 IPC · 热（缓存命中）        | ~2100 ms                | **1.7 ~ 6.0 ms**             | ~350× |
+| 点击常驻标签 → 内容出现（SWR 命中）     | 1~2 s + 「正在读取…」         | **0.6 ~ 0.7 ms**，无 loading 态 | 肉眼秒开  |
+| 点击常驻标签 → 内容出现（无缓存）        | 1~2 s                   | ≤ 40 ms                      | 25×+  |
 
 > 隐藏属性检测结果未退化：桌面 109 项中仍正确识别 **46 个隐藏项**（含 `~$` 临时文件等真实 `FILE_ATTRIBUTE_HIDDEN`）。
 
 **BUG-015 拖拽区域计算样式（打包版 exe 内实测）**
 
-| 元素 | `app-region` | 结论 |
-| --- | --- | --- |
-| 标题栏主容器 | `drag` | ✅ 可拖 |
-| 应用名区域 | `drag` | ✅ 可拖 |
-| `+` 号右侧中部空白 | `drag` | ✅ 可拖 |
-| 窗口按钮左侧右侧空白 | `drag` | ✅ 可拖 |
-| 常驻标签项 / 临时标签项 | `no-drag` | ✅ 可点击 |
-| `+` 新建按钮 | `no-drag` | ✅ 可点击 |
-| 最小化/最大化/关闭 | `no-drag` | ✅ 可点击 |
+| 元素            | `app-region` | 结论    |
+| ------------- | ------------ | ----- |
+| 标题栏主容器        | `drag`       | ✅ 可拖  |
+| 应用名区域         | `drag`       | ✅ 可拖  |
+| `+` 号右侧中部空白   | `drag`       | ✅ 可拖  |
+| 窗口按钮左侧右侧空白    | `drag`       | ✅ 可拖  |
+| 常驻标签项 / 临时标签项 | `no-drag`    | ✅ 可点击 |
+| `+` 新建按钮      | `no-drag`    | ✅ 可点击 |
+| 最小化/最大化/关闭    | `no-drag`    | ✅ 可点击 |
 
-> `frame: false` 窗口的拖拽完全由 `app-region` 决定（Chromium 在合成层命中测试后交给
-> 系统 `HTCAPTION`），因此上述计算样式即为"可拖动"的判定依据；同时新增标题栏空白处
+> `frame: false` 窗口的拖拽完全由 `app-region` 决定（Chromium 在合成层命中测试后交给  
+> 系统 `HTCAPTION`），因此上述计算样式即为"可拖动"的判定依据；同时新增标题栏空白处  
 > 双击最大化/还原。
 
 ### v1.1.0 模块验证数据（打包版实测）
 
 **模块 1 · 原生缩略图（BUG-016）**
 
-| 指标 | 结果 |
-| --- | --- |
-| 原图 | 3000 × 2000 PNG |
-| 缩略图输出 | **256 × 171**（PNG） |
-| 首次生成 + 传输 | 8.6 ms |
-| 第二次（主进程 LRU 命中） | **0.1 ms** |
-| LRU 容量 | 200 张（`thumbCacheStats()` 可查） |
+| 指标              | 结果                            |
+| --------------- | ----------------------------- |
+| 原图              | 3000 × 2000 PNG               |
+| 缩略图输出           | **256 × 171**（PNG）            |
+| 首次生成 + 传输       | 8.6 ms                        |
+| 第二次（主进程 LRU 命中） | **0.1 ms**                    |
+| LRU 容量          | 200 张（`thumbCacheStats()` 可查） |
 
 **模块 2 · 5 种视图（BUG-018）**
 
-| 视图 | 网格 `minmax` | 重启记忆 |
-| --- | --- | --- |
-| 超大图标 | 208px | ✅ |
-| 大图标 | 136px | ✅ |
-| 中图标 | 108px | ✅ |
-| 小图标 | 178px（横向紧凑） | ✅ |
-| 详细信息 | 列表 + 表头 | ✅ |
+| 视图   | 网格 `minmax` | 重启记忆 |
+| ---- | ----------- | ---- |
+| 超大图标 | 208px       | ✅    |
+| 大图标  | 136px       | ✅    |
+| 中图标  | 108px       | ✅    |
+| 小图标  | 178px（横向紧凑） | ✅    |
+| 详细信息 | 列表 + 表头     | ✅    |
 
 **模块 4 · 快捷标签栏（BUG-019）**
 
-| 指标 | 结果 |
-| --- | --- |
-| 注入标签数 | 32 |
-| 直接可见 | 11 |
-| 溢出按钮 | `» 21` |
-| 溢出面板条目 | 21 |
+| 指标        | 结果                                      |
+| --------- | --------------------------------------- |
+| 注入标签数     | 32                                      |
+| 直接可见      | 11                                      |
+| 溢出按钮      | `» 21`                                  |
+| 溢出面板条目    | 21                                      |
 | 搜索「项目目录3」 | 实时过滤并点击定位成功（面包屑跳到 `…\.tmp-tags\项目目录30`） |
 
 **模块 5 · 侧栏（BUG-020）**
 
-| 指标 | 结果 |
-| --- | --- |
-| 拖拽调宽 | 216 → 382px（范围 150~420 生效） |
-| `Ctrl+B` | 侧栏隐藏 / 恢复均正常 |
-| 重启恢复 | 宽度 340px / `medium` 视图均正确恢复 |
-| 面板底部双击 | 恢复默认 216px |
+| 指标       | 结果                          |
+| -------- | --------------------------- |
+| 拖拽调宽     | 216 → 382px（范围 150~420 生效）  |
+| `Ctrl+B` | 侧栏隐藏 / 恢复均正常                |
+| 重启恢复     | 宽度 340px / `medium` 视图均正确恢复 |
+| 面板底部双击   | 恢复默认 216px                  |
 
 **M2~M5 回归**：回收站删除（6→4 条，磁盘同步）、批量重命名预览、拼图（888×494，可导出）、隐藏文件开关（64→110→64）全部通过，控制台零报错。
 
@@ -245,71 +211,96 @@
 
 **核心改造 1 · 拖拽体系（BUG-025）**
 
-| 场景 | 结果 |
-| --- | --- |
-| 拖文件到子文件夹（移动） | ✅ 高亮 + 「已移动 1 项到「子文件夹」」，源已不存在、目标存在 |
-| Ctrl + 拖（复制） | ✅ 「已复制 1 项到「子文件夹」」，源与目标同时存在 |
-| 拖到左侧栏「桌面」（跨盘 D:→H:） | ✅ 成功（EXDEV 自动降级复制+删源） |
-| 拖到面包屑 `D:\`（盘符根） | ✅ 落到 `D:\photo_7.png` |
-| 拖到当前目录空白 | ✅ 静默拦截并提示「已经在当前文件夹里了」 |
-| 父文件夹拖进自己的子目录 | ✅ `blocked: 不能把文件夹移动到它自己的子文件夹里` |
+| 场景                  | 结果                                 |
+| ------------------- | ---------------------------------- |
+| 拖文件到子文件夹（移动）        | ✅ 高亮 + 「已移动 1 项到「子文件夹」」，源已不存在、目标存在 |
+| Ctrl + 拖（复制）        | ✅ 「已复制 1 项到「子文件夹」」，源与目标同时存在        |
+| 拖到左侧栏「桌面」（跨盘 D:→H:） | ✅ 成功（EXDEV 自动降级复制+删源）              |
+| 拖到面包屑 `D:\`（盘符根）    | ✅ 落到 `D:\photo_7.png`              |
+| 拖到当前目录空白            | ✅ 静默拦截并提示「已经在当前文件夹里了」              |
+| 父文件夹拖进自己的子目录        | ✅ `blocked: 不能把文件夹移动到它自己的子文件夹里`    |
 
 **核心改造 2 · 拖到快捷标签栏固定（BUG-026）**
 
-| 场景 | 结果 |
-| --- | --- |
+| 场景         | 结果                                                              |
+| ---------- | --------------------------------------------------------------- |
 | 拖文件夹到标签栏空白 | ✅ 虚线蓝框 + 气泡「松手固定为快捷标签」，标签数 0→1，别名 `子文件夹`，已写入 `pinned-tabs.json` |
-| 拖文件到标签栏空白 | ✅ 气泡「只有文件夹才能固定为快捷标签」+ Toast 同文案，不新增标签 |
-| 拖文件到已有标签上 | ✅ 气泡「移入「子文件夹」」，文件移动进该标签目录 |
+| 拖文件到标签栏空白  | ✅ 气泡「只有文件夹才能固定为快捷标签」+ Toast 同文案，不新增标签                           |
+| 拖文件到已有标签上  | ✅ 气泡「移入「子文件夹」」，文件移动进该标签目录                                       |
 
 **核心改造 3 · 缩略图与真实图标（BUG-027）**
 
-| 文件 | 缩略图 | 图标 | 说明 |
-| --- | --- | --- | --- |
-| photo_1.png | ✅ 256×192 | ✅ | 真实缩略图 |
-| 设计稿A.psd | 32×32 | ✅ 32×32 | 不再 403，回退真实 PS 图标 |
-| 报价单.pdf | 32×32 | ✅ | 真实 PDF 图标 |
-| 画册.ai / 矢量图.cdr / 项目表.xlsx | 32×32 | ✅ | 真实关联图标 |
-| **16 项并发** | — | ✅ 全成功 | 总耗时 **256ms**，控制台零报错 |
+| 文件                         | 缩略图       | 图标      | 说明                   |
+| -------------------------- | --------- | ------- | -------------------- |
+| photo_1.png                | ✅ 256×192 | ✅       | 真实缩略图                |
+| 设计稿A.psd                   | 32×32     | ✅ 32×32 | 不再 403，回退真实 PS 图标    |
+| 报价单.pdf                    | 32×32     | ✅       | 真实 PDF 图标            |
+| 画册.ai / 矢量图.cdr / 项目表.xlsx | 32×32     | ✅       | 真实关联图标               |
+| **16 项并发**                 | —         | ✅ 全成功   | 总耗时 **256ms**，控制台零报错 |
 
-> 说明：`.psd` 等伪造测试文件本身无合法结构，系统缩略图提供程序返回的就是关联图标；
-> 真实 PSD/PDF 在有 Shell 扩展的机器上会直接出 256px 预览。
+> 说明：`.psd` 等伪造测试文件本身无合法结构，系统缩略图提供程序返回的就是关联图标；  
+> 真实 PSD/PDF 在有 Shell 扩展的机器上会直接出 256px 预览。  
 > 另实测桌面上的真实 `.psd` 已显示 Photoshop 彩色图标（截图佐证），不再是灰白方块。
 
 ### v1.3.1 修复实测
 
-| 场景 | 结果 |
-| --- | --- |
-| 拖文件夹到标签栏松手 | ✅ 标签 0→1，Toast「已固定快捷标签：设计资源」 |
-| 写入 `pinned-tabs.json` | ✅ 文件内出现该标签 |
-| 重启后保留 | ✅ 重启后标签栏与列表均显示该标签 |
-| 气泡是否拦截 drop | ✅ `pointer-events: none` |
-| 拖拽 MIME | ✅ `application/x-aura-paths` + `application/x-aura-drag` + `text/plain` |
-| `.xlsx/.xls/.docx/.txt/.ini/.7z/.rar/.eps` | ✅ DOM 中 `img=0, svg=1`，200px 无马赛克 |
-| `.lnk`（记事本 / AuraExplorer） | ✅ 真实程序图标，渲染限幅 **72px** + 箭头角标 |
-| PSD/PDF/AI/CDR | ✅ 逻辑未变，仍优先真缩略图 |
+| 场景                                         | 结果                                                                      |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| 拖文件夹到标签栏松手                                 | ✅ 标签 0→1，Toast「已固定快捷标签：设计资源」                                            |
+| 写入 `pinned-tabs.json`                      | ✅ 文件内出现该标签                                                              |
+| 重启后保留                                      | ✅ 重启后标签栏与列表均显示该标签                                                       |
+| 气泡是否拦截 drop                                | ✅ `pointer-events: none`                                                |
+| 拖拽 MIME                                    | ✅ `application/x-aura-paths` + `application/x-aura-drag` + `text/plain` |
+| `.xlsx/.xls/.docx/.txt/.ini/.7z/.rar/.eps` | ✅ DOM 中 `img=0, svg=1`，200px 无马赛克                                       |
+| `.lnk`（记事本 / AuraExplorer）                 | ✅ 真实程序图标，渲染限幅 **72px** + 箭头角标                                           |
+| PSD/PDF/AI/CDR                             | ✅ 逻辑未变，仍优先真缩略图                                                          |
 
 ### v1.4.0 性能与稳定性实测（构建产物实测）
 
-| 场景 | 实测结果 |
-| --- | --- |
-| 230MB 文件同盘复制（BUG-030） | 502ms 完成；进度事件 4 次（150ms 节流），首事件总量 230,686,720B，末事件 100% / 526MB/s |
-| 复制期间主进程 IPC 探针 | 每 120ms 探测一次 `fs:listDrives`，P50 **4ms**、最大 **5ms**，窗口全程可操作 |
-| 复制后完整性 | 源/目标 SHA-256 完全一致 `f5261390…6f4f547`，大小一致 |
-| 跨盘复制 D:→H: | 230MB，**2115ms** 完成，目标哈希一致 |
-| 跨盘移动 H:→D:（流式复制+校验+删源） | **723ms** 完成，目标哈希一致，源已删除 |
-| 取消传输 | 160ms 时取消，IPC 接受；任务回报 `cancelled=true`，目标目录为空（残缺文件已清理） |
-| 进度浮窗 | 220ms 时可见，含「正在复制 / 百分比 / 已传输 / 文件数 / 速率 / 取消按钮」（截图佐证） |
-| 1200 文件目录（BUG-031） | 网格视图 DOM 可拖拽项 **25**，滚动后 **40**；详细信息视图 **20**；远小于 1200 |
-| 快速连续切目录 | 先 many 后 source（间隔 60ms），最终只显示 source 的 `big.bin`，无旧列表串入 |
-| 目录请求版本修复 | 用户以斜杠路径输入时 `beginReadDir` 必须用 `normalizePath` 作 key，否则误判 stale 返回空列表（已修） |
-| 尾部反斜杠删除（BUG-032） | `D:\.tmp-v140\trailing\` 正常进回收站，`succeeded=1`、`failed=[]` |
-| 模拟不支持回收站 | 中文二次确认文案「当前磁盘不支持移至回收站，是否改为永久删除？（删除后无法恢复）」；点击「永久删除」后文件消失，Toast「已永久删除」 |
-| 英文裸报错 | 全流程 `Failed to perform delete operation` 出现次数 **0** |
+| 场景                     | 实测结果                                                                     |
+| ---------------------- | ------------------------------------------------------------------------ |
+| 230MB 文件同盘复制（BUG-030）  | 502ms 完成；进度事件 4 次（150ms 节流），首事件总量 230,686,720B，末事件 100% / 526MB/s        |
+| 复制期间主进程 IPC 探针         | 每 120ms 探测一次 `fs:listDrives`，P50 **4ms**、最大 **5ms**，窗口全程可操作              |
+| 复制后完整性                 | 源/目标 SHA-256 完全一致 `f5261390…6f4f547`，大小一致                                |
+| 跨盘复制 D:→H:             | 230MB，**2115ms** 完成，目标哈希一致                                               |
+| 跨盘移动 H:→D:（流式复制+校验+删源） | **723ms** 完成，目标哈希一致，源已删除                                                 |
+| 取消传输                   | 160ms 时取消，IPC 接受；任务回报 `cancelled=true`，目标目录为空（残缺文件已清理）                   |
+| 进度浮窗                   | 220ms 时可见，含「正在复制 / 百分比 / 已传输 / 文件数 / 速率 / 取消按钮」（截图佐证）                    |
+| 1200 文件目录（BUG-031）     | 网格视图 DOM 可拖拽项 **25**，滚动后 **40**；详细信息视图 **20**；远小于 1200                   |
+| 快速连续切目录                | 先 many 后 source（间隔 60ms），最终只显示 source 的 `big.bin`，无旧列表串入                 |
+| 目录请求版本修复               | 用户以斜杠路径输入时 `beginReadDir` 必须用 `normalizePath` 作 key，否则误判 stale 返回空列表（已修） |
+| 尾部反斜杠删除（BUG-032）       | `D:\.tmp-v140\trailing\` 正常进回收站，`succeeded=1`、`failed=[]`                |
+| 模拟不支持回收站               | 中文二次确认文案「当前磁盘不支持移至回收站，是否改为永久删除？（删除后无法恢复）」；点击「永久删除」后文件消失，Toast「已永久删除」     |
+| 英文裸报错                  | 全流程 `Failed to perform delete operation` 出现次数 **0**                      |
 
-> 验证使用 `AURA_TEST_TRASH_UNSUPPORTED=1` 环境变量注入「回收站不可用」场景；
+> 验证使用 `AURA_TEST_TRASH_UNSUPPORTED=1` 环境变量注入「回收站不可用」场景；  
 > 该钩子默认关闭，常规删除始终 100% 优先系统回收站。
+
+### v1.4.1 安装包与退出加固实测（真实安装回归）
+
+测试机天然存在 **两条** `ThreadCount=0`、`STATUS=UNKNOWN`、`taskkill` 报「拒绝访问」的
+`AuraExplorer.exe` 残留记录（PID 37376 / 5320），任务管理器「详细信息」不可见 ——
+与用户报告的现象完全同构，构成理想的复现条件。
+
+| 场景                                        | 实测结果                                                                                |
+| ----------------------------------------- | ----------------------------------------------------------------------------------- |
+| 根因复现：`tasklist` 无状态过滤                    | 列出 `"AuraExplorer.exe","37376",...`，`find.exe` 命中退出码 0 → 旧逻辑判定「正在运行」              |
+| 根因复现：`taskkill /F /PID 37376`            | 返回「无法终止 PID 为 37376 的进程。原因: 拒绝访问。」→ 重试必然失败 → 弹出「无法关闭」                           |
+| 对照包（剥离自定义脚本）`/S` 安装，残留记录在场               | **稳定 `exit=2`**（NSIS 失败路径），连跑 3 次全部复现，与用户截图的阻塞行为一致                                 |
+| 修复包 `Setup-AuraExplorer-1.4.1.exe` `/S` 安装 | **稳定 `exit=0`**，连跑 3 次全部成功；无任何弹窗                                                      |
+| 全新安装（先彻底卸载，残留记录仍在）                        | 4.2s 完成，落盘 `%LOCALAPPDATA%\Programs\AuraExplorer`，注册表 `DisplayVersion=1.4.1`             |
+| 1.4.1 覆盖 1.4.1（残留记录仍在）                    | 5.6s 完成，`exit=0`，版本保持 1.4.1                                                          |
+| 主程序真实运行中执行覆盖安装                            | 6.1s 完成，`exit=0`，旧实例被自动关闭，新版本就位                                                      |
+| 仅贴脚本不生效的自检                                | 在 `installer.nsh` 末尾注入 `!error` → 构建报错 `installer.nsh` 第 103 行，**确证文件被编入脚本头部**       |
+| `installer.nsh` 注入位置                      | makensis 错误提示 `<stdin> on line 75` → 位于共享脚本头部，早于 `common.nsh`（故宏内用字面量映像名）          |
+| 关窗退出（空闲态）                                | 外部发关闭请求后 **332ms** 进程消失，`tasklist` 不再列出该 PID                                        |
+| 关窗退出（跨盘 220MB 复制进行中）                      | **627ms** 进程消失；`H:\.tmp-v141-dest` 为空，无残缺目标文件残留                                       |
+| 退出后残留 worker                              | 0（`before-quit` 清队列 → 终止 worker → `app.exit(0)`，另有 1500ms 看门狗）                        |
+
+> 重要经验：本机 `tasklist` 的 `STATUS` 字段对真实进程也常报 `Unknown`，因此
+> **不能**把 `STATUS eq RUNNING` 作为唯一判据。最终实现采用「查到就先 `taskkill /F /T`，
+> 复查仍在则判定为残留记录并放行」的双重策略，对真实占用与残留记录都正确。
 
 ---
 
-_文档结束_
+*文档结束*

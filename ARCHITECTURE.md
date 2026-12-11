@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.4.0 |
+| 文档版本 | v1.4.1 |
 | 最后更新 | 2026-12-11 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -496,18 +496,65 @@ CSS 同时输出 `-webkit-app-region` 与 `app-region`，并加 `!important`，
 | --- | --- |
 | 构建工具 | `electron-builder` 25.1.8 |
 | appId / productName | `com.auraexplorer.app` / `AuraExplorer` |
+| 可执行名 | `build.win.executableName = "AuraExplorer"`（纯英文，NSIS 进程检测的匹配基准） |
 | 应用图标 | `build/icon.ico`（7 尺寸）+ `build/icon.png` |
 | targets | `nsis`（安装包）+ `portable`（免安装） |
 | 产物目录 | `release/` |
+| 自定义 NSIS | `build.nsis.include = "installer.nsh"` |
 
 | 产物 | 路径 |
 | --- | --- |
-| 便携版 | `release/AuraExplorer-1.0.0-portable.exe` |
-| 安装包 | `release/AuraExplorer-1.0.0-setup.exe` |
+| 便携版 | `release/AuraExplorer-1.4.1-portable.exe` |
+| 安装包 | `release/Setup-AuraExplorer-1.4.1.exe` |
 | 解包目录 | `release/win-unpacked/AuraExplorer.exe` |
 
 **零原生依赖**：electron-builder 直接复用 Electron 官方预编译产物，无 node-gyp 环节；
 全项目 15 个依赖均为纯 JS。
+
+### 5.1 NSIS 进程检测覆盖机制（v1.4.1 / BUG-033）
+
+`build/installer.nsh` 被 electron-builder 注入到**共享脚本头部**（早于 `common.nsh`），
+因此其中只能使用字面量映像名，不能引用 `${APP_EXECUTABLE_FILENAME}` 等后续才定义的宏。
+
+覆盖入口是 `customCheckAppRunning` —— `CHECK_APP_RUNNING` 宏会优先展开它：
+
+```
+installSection.nsh / uninstaller.nsh
+        ↓ !insertmacro CHECK_APP_RUNNING
+allowOnlyOneInstallerInstance.nsh
+        ↓ !ifmacrodef customCheckAppRunning
+build/installer.nsh → auraEnsureAppClosed
+```
+
+判定流程（有界、永不死循环）：
+
+| 步骤 | 行为 |
+| --- | --- |
+| 1 | `tasklist /FI "IMAGENAME eq AuraExplorer.exe"` + `find /I`，只看退出码，不解析本地化文本 |
+| 2 | 命中 → `taskkill /F /T /IM AuraExplorer.exe`（连带渲染/GPU/utility 子进程） |
+| 3 | 复查：已消失 → 继续安装 |
+| 4 | 仍存在 → 判定为「`taskkill` 都认不出的内核残留记录」，**直接放行**，最多重试 3 轮 |
+| 5 | 无论结果如何，**绝不弹「无法关闭」、绝不 `Quit` 中止安装** |
+
+> **为什么不加 `STATUS eq RUNNING`**：实测本机 `tasklist` 对真实运行进程也常报
+> `STATUS=Unknown`，该过滤会漏判真实占用。因此改用「先杀后复查」的双重策略，
+> 对「真实占用」与「残留记录」都给出正确结果。
+
+安装包产物命名 `Setup-AuraExplorer-${version}.exe`，与主程序 `AuraExplorer.exe`
+前缀彻底区分，避免映像名混淆带来的排查与匹配歧义。
+
+### 5.2 退出路径加固（v1.4.1）
+
+关闭主窗口后的退出顺序（`app.on('before-quit')`）：
+
+1. `event.preventDefault()` + `shuttingDown` 幂等标记，避免重入；
+2. `clearThumbnailQueue()` —— 作废排队中的缩略图任务，不再触碰 Windows Shell；
+3. `cancelAllTransfers()` —— 置共享取消标志并 `worker.terminate()`，**单项 800ms 上限**；
+4. `app.exit(0)` 强制退出，跳过可能残留的 `will-quit` 异步等待；
+5. 1500ms 看门狗 `setTimeout` 兜底：任何后台任务卡住都强制 `app.exit(0)`。
+
+配套约束：`thumb-service.withTimeout` 的超时定时器、`fs-service` 的 `attrib` 兜底定时器
+全部 `unref()`，不让定时器成为事件循环的保活句柄。
 
 **启动诊断 `AURA_TRACE`**
 
@@ -515,7 +562,7 @@ CSS 同时输出 `-webkit-app-region` 与 `app-region`，并加 `!important`，
 主进程提供 `AURA_TRACE=<file>` 环境变量，逐行追加：
 
 ```
-boot start dev=false version=1.0.0 exe=...
+boot start dev=false version=1.4.1 exe=...
 scheme registered
 singleInstanceLock=true
 app ready
@@ -655,7 +702,7 @@ interface CollageOptions {
 | `npm run dev` | — | 开发模式（HMR） |
 | `npm run build` | `dist/` + `dist-electron/` | 生产构建 |
 | `npm run pack` | `release/win-unpacked/` | 免安装目录 |
-| `npm run dist` | `release/AuraExplorer Setup x.y.z.exe` | NSIS 安装包 |
+| `npm run dist` | `release/Setup-AuraExplorer-x.y.z.exe` | NSIS 安装包 |
 
 ---
 

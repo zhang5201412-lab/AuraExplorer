@@ -2,11 +2,11 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前版本 | v1.4.0 |
-| 当前里程碑 | **v1.4.0 性能与稳定性（已完成）：后台传输 + 虚拟滚动 + 删除兜底** |
-| 整体进度 | ██████████ 100%（5/5 里程碑 + 4 次稳定性发布） |
-| Git 状态 | `main` 已推送至 `github.com/zhang5201412-lab/AuraExplorer`，tag `v1.0.0` ~ `v1.4.0` |
-| 最后更新 | 2026-12-11（v1.4.0） |
+| 当前版本 | v1.4.1 |
+| 当前里程碑 | **v1.4.1 安装与退出加固（已完成）：NSIS 进程检测覆盖 + 退出彻底化** |
+| 整体进度 | ██████████ 100%（5/5 里程碑 + 5 次稳定性发布） |
+| Git 状态 | `main` 已推送至 `github.com/zhang5201412-lab/AuraExplorer`，tag `v1.0.0` ~ `v1.4.1` |
+| 最后更新 | 2026-12-11（v1.4.1） |
 
 > 优先级：`P0` 阻塞发布 / `P1` 核心功能 / `P2` 体验优化
 > 状态：`[ ]` 待办　`[~]` 进行中　`[x]` 已完成　`[!]` 阻塞
@@ -402,9 +402,31 @@
 
 ---
 
+## v1.4.1 安装与退出加固（已完成 ✅）
+
+| 模块 | 内容 | 状态 |
+| --- | --- | --- |
+| BUG-033 安装包 | `build/installer.nsh` 覆盖 `customCheckAppRunning`；精确匹配 `AuraExplorer.exe`；先杀后复查；残留记录直接放行；3 轮有界；永不弹「无法关闭」 | [x] |
+| 打包配置 | `win.executableName = "AuraExplorer"`、`nsis.include = "installer.nsh"`、产物改名 `Setup-AuraExplorer-${version}.exe` | [x] |
+| 退出加固 | `before-quit` 清缩略图队列 → 终止 worker（800ms/项）→ `app.exit(0)`；1500ms 看门狗；定时器全部 `unref()` | [x] |
+| 工程 | 版本号 1.4.1、typecheck / build / dist、双 exe + ImageReplace.exe 内嵌、Git tag | [x] |
+
+**实测**
+
+| 指标 | 结果 |
+| --- | --- |
+| A/B 对照（残留记录在场） | ✅ 旧逻辑对照包稳定 `exit=2`；修复包稳定 `exit=0` |
+| 全新静默安装 | ✅ 4.2s 完成，落盘 `%LOCALAPPDATA%\Programs\AuraExplorer` |
+| 1.4.1 覆盖 1.4.1 | ✅ 5.6s，`exit=0`，无弹窗 |
+| 主程序运行中覆盖安装 | ✅ 6.1s，旧实例自动关闭 |
+| 关窗退出（空闲 / 复制中） | ✅ 332ms / 627ms 进程消失，零 worker 残留、无残缺文件 |
+| 脚本注入自检 | ✅ 注入 `!error` 后 makensis 报 `installer.nsh` 第 103 行，确证生效 |
+
+---
+
 ## 下一步行动（Next Actions）
 
-全项目里程碑 M1~M5 与 v1.4.0 稳定性根治均已完成，当前无待办项。
+全项目里程碑 M1~M5 与 v1.4.0 / v1.4.1 稳定性根治均已完成，当前无待办项。
 
 可选后续演进方向（需另行立项）：
 1. 剪贴板历史与多文件批量传输队列可视化。
@@ -435,12 +457,12 @@ AURA_DISABLE_GPU=1 AURA_NO_SANDBOX=1 npm run dev
 npm run dist
 ```
 
-### v1.4.0 打包产物路径
+### v1.4.1 打包产物路径
 
 | 产物 | 路径 | 用途 |
 | --- | --- | --- |
-| 便携版 | `release/AuraExplorer-1.4.0-portable.exe` | 双击即用，免安装 |
-| 安装包 | `release/AuraExplorer-1.4.0-setup.exe` | NSIS 安装，可选目录、建桌面图标 |
+| 便携版 | `release/AuraExplorer-1.4.1-portable.exe` | 双击即用，免安装 |
+| 安装包 | `release/Setup-AuraExplorer-1.4.1.exe` | NSIS 安装，可选目录、建桌面图标 |
 | 解包目录 | `release/win-unpacked/AuraExplorer.exe` | 绿色版，可直接运行 |
 | 内嵌工具 | `resources/tools/ImageReplace.exe` | 净图替换，随包完整内嵌 |
 
