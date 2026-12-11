@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.3.0 |
+| 文档版本 | v1.3.1 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -1021,6 +1021,39 @@ v1.1 只允许 9 种图片扩展名，PSD/AI/PDF/INDD/CDR 一律 403（BUG-027�
 不拉伸到 200px，避免糊成一片。
 
 ---
+
+### 17.6 投放效果协商（v1.3.1 踩坑）
+
+HTML5 DnD 有一条容易忽略的规范约束：**`dropEffect` 必须是 `effectAllowed` 的子集**，
+否则浏览器判定投放非法，**连 `drop` 事件都不派发**（表现就是"气泡出现了但松手没反应"）。
+
+v1.3.0 的错配：
+
+| 阶段 | 值 | 结果 |
+| --- | --- | --- |
+| dragstart | `effectAllowed = 'copyMove'` | — |
+| dragover（固定标签） | `dropEffect = 'link'` | ❌ link ∉ copyMove → drop 被吞 |
+
+修正：`effectAllowed = 'all'`，固定标签用 `dropEffect = 'copy'`。
+另在 `dragstart` 双写 `application/x-aura-paths` 与 `application/x-aura-drag`，
+`drop` 阶段若模块会话被清空，可用 `dataTransfer.getData()` 兜底恢复路径。
+
+> 自动化测试容易漏掉这类问题：手工 `dispatchEvent(new DragEvent('drop'))`
+> 绕过了浏览器 Effects 协商，只有真实拖拽才会暴露。
+
+### 18.5 图标分辨率策略（v1.3.1）
+
+```
+真缩略图（≥128px）        → 铺满容器
+位图图标（≤64px）         → 原尺寸 ×1.5，且 ≤72px，居中
+常见文档/压缩格式         → 内置 SVG（完全不请求位图）
+.lnk                     → shell.readShortcutLink → target/icon → 256 缩略图 → 回退 getFileIcon
+```
+
+- `aura-file://thumb/` 支持 `f=0` 关闭协议级图标回退，
+  否则前端会把 32px 图标误判成缩略图并铺满容器（这就是马赛克的根因）。
+- `.lnk` 的图标缓存必须**按具体路径**，不能按扩展名 —— 否则所有快捷方式共用一张图标。
+- 前端用 `naturalWidth` 兜底判断，即使后端行为变化也不会拉伸。
 
 ---
 

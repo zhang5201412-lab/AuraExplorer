@@ -363,21 +363,45 @@ export default function App() {
     }
   }, [])
 
-  /** 文件夹拖到快捷标签栏空白处 → 固定为新标签 */
+  /** 文件夹拖到快捷标签栏空白处 → 固定为新标签（v1.3.1：明确成功/失败反馈） */
   const pinFoldersFromDrop = useCallback(
     async (paths: string[]) => {
       let added = 0
       let duplicated = 0
+      let lastError = ''
+      const addedAliases: string[] = []
+
       for (const p of paths) {
         const alias = p.replace(/[\\/]+$/, '').split('\\').filter(Boolean).pop() ?? p
         const res = await pinned.add({ path: p, alias, color: 'blue' })
-        if (!res.ok) continue
+        if (!res.ok) {
+          lastError = res.error ?? '未知错误'
+          continue
+        }
         if (res.duplicated) duplicated += 1
-        else added += 1
+        else {
+          added += 1
+          addedAliases.push(alias)
+        }
       }
+
+      // 单个标签：直接报名字，符合「已固定快捷标签：XXX」
+      if (paths.length === 1) {
+        if (added === 1) {
+          actions.toast('success', `已固定快捷标签：${addedAliases[0]}`)
+        } else if (duplicated === 1) {
+          actions.toast('info', '该文件夹已经是快捷标签了')
+        } else {
+          actions.toast('error', `固定失败：${lastError || '未知错误'}`)
+        }
+        return
+      }
+
       if (added > 0) actions.toast('success', `已固定 ${added} 个快捷标签`)
-      if (duplicated > 0) actions.toast('info', `${duplicated} 个文件夹已是快捷标签`)
-      if (added === 0 && duplicated === 0) actions.toast('error', '固定标签失败')
+      if (duplicated > 0) actions.toast('info', `${duplicated} 个文件夹已经是快捷标签`)
+      if (added === 0 && duplicated === 0) {
+        actions.toast('error', `固定失败：${lastError || '未知错误'}`)
+      }
     },
     [pinned, actions],
   )

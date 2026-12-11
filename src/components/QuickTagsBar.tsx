@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Ban, MoveRight, Pin, PinIcon, Plus, Search, X } from 'lucide-react'
 import type { PinnedTab } from '../types/models'
 import { pinColorValue } from '../types/models'
-import { dragSession, hasInternalPayload } from '../lib/drag-session'
+import { dragSession, hasInternalPayload, readPathsFromDataTransfer } from '../lib/drag-session'
 
 interface Props {
   tabs: PinnedTab[]
@@ -92,7 +92,9 @@ export function QuickTagsBar({
       return
     }
     if (payload.allDirectories) {
-      e.dataTransfer.dropEffect = 'link'
+      // 关键：dropEffect 必须是 effectAllowed 的子集。
+      // 之前用 'link' + effectAllowed='copyMove' → 浏览器判定非法，drop 事件根本不派发（BUG-028）
+      e.dataTransfer.dropEffect = 'copy'
       setIntent({ mode: 'pin' })
       return
     }
@@ -108,30 +110,33 @@ export function QuickTagsBar({
 
   const onBarDrop = useCallback(
     (e: React.DragEvent) => {
-      if (!hasInternalPayload(e.dataTransfer)) return
       const payload = dragSession.get()
-      if (!payload) return
+      // 会话被意外清空时，用 dataTransfer 里的副本兜底（drop 阶段 getData 可用）
+      const fallbackPaths = payload ? [] : readPathsFromDataTransfer(e.dataTransfer)
+      if (!payload && fallbackPaths.length === 0) return
+
       e.preventDefault()
       e.stopPropagation()
 
+      const paths = payload?.paths ?? fallbackPaths
       const tagEl = (e.target as HTMLElement).closest?.('[data-tag-dir]') as HTMLElement | null
       const dir = tagEl?.getAttribute('data-tag-dir') ?? ''
+      const allDirs = payload ? payload.allDirectories : true
 
-      const current = intent
       setIntent(null)
       dragSession.end()
 
       if (dir) {
-        onFilesInto(payload.paths, dir, e.ctrlKey || e.metaKey)
+        onFilesInto(paths, dir, e.ctrlKey || e.metaKey)
         return
       }
-      if (current?.mode === 'forbidden' || !payload.allDirectories) {
+      if (!allDirs) {
         onRejectPin()
         return
       }
-      onPinFolders(payload.paths)
+      onPinFolders(paths)
     },
-    [intent, onFilesInto, onPinFolders, onRejectPin],
+    [onFilesInto, onPinFolders, onRejectPin],
   )
 
   /** 计算能放下多少个标签 */

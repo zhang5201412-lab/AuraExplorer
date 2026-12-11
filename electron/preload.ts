@@ -29,7 +29,8 @@ const api: AuraApi = {
     trash: (paths) => ipcRenderer.invoke(IPC.fs.trash, paths),
     saveImage: (defaultName, dataUrl) =>
       ipcRenderer.invoke(IPC.fs.saveImage, defaultName, dataUrl),
-    thumbUrl: (path, size) => ipcRenderer.invoke(IPC.fs.thumbUrl, path, size),
+    thumbUrl: (path, size, iconFallback) =>
+      ipcRenderer.invoke(IPC.fs.thumbUrl, path, size, iconFallback),
     iconUrl: (path) => ipcRenderer.invoke(IPC.fs.iconUrl, path),
     startDrag: (paths) => ipcRenderer.invoke(IPC.fs.startDrag, paths),
     /**

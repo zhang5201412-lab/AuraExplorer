@@ -127,7 +127,12 @@ export interface AuraApi {
     move: (sources: string[], targetDir: string) => Promise<IpcResult<OperationResult>>
     trash: (paths: string[]) => Promise<IpcResult<OperationResult>>
     saveImage: (defaultName: string, dataUrl: string) => Promise<IpcResult<OperationResult>>
-    thumbUrl: (path: string, size?: number) => Promise<IpcResult<string>>
+    thumbUrl: (
+      path: string,
+      size?: number,
+      /** 无缩略图时是否回退系统图标；false 用于前端自行决定矢量/位图 */
+      iconFallback?: boolean,
+    ) => Promise<IpcResult<string>>
     /** 该文件在 Windows 中注册的真实关联图标 URL（v1.3.0） */
     iconUrl: (path: string) => Promise<IpcResult<string>>
     /** 把文件拖出到外部程序（PS / AI / 微信 / 桌面），v1.3.0 */

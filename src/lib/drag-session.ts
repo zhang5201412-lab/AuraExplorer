@@ -9,6 +9,8 @@
  */
 
 export const AURA_DRAG_MIME = 'application/x-aura-paths'
+/** 兼容别名（部分环境对自定义 MIME 的类型暴露不稳定，双写更稳） */
+export const AURA_DRAG_MIME_ALT = 'application/x-aura-drag'
 
 export interface DragPayload {
   /** 正在拖动的绝对路径 */
@@ -52,11 +54,32 @@ export function resolveDragPayload(entryPath: string, isSelected: boolean): Drag
   return resolver ? resolver(entryPath, isSelected) : null
 }
 
+/**
+ * 从 dataTransfer 里兜底解析路径。
+ * drop 阶段 getData 是可用的（dragover 阶段不可用），
+ * 因此即使模块会话被意外清空，仍能从 dataTransfer 恢复。
+ */
+export function readPathsFromDataTransfer(dt: DataTransfer | null): string[] {
+  if (!dt) return []
+  for (const mime of [AURA_DRAG_MIME, AURA_DRAG_MIME_ALT]) {
+    try {
+      const raw = dt.getData(mime)
+      if (!raw) continue
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed as string[]
+    } catch {
+      /* 尝试下一个 */
+    }
+  }
+  return []
+}
+
 /** 判断一次 dragover 是否携带「本应用内部拖拽」 */
 export function hasInternalPayload(dt: DataTransfer | null): boolean {
   if (!dt) return false
   if (current) return true
-  return Array.from(dt.types).includes(AURA_DRAG_MIME)
+  const types = Array.from(dt.types)
+  return types.includes(AURA_DRAG_MIME) || types.includes(AURA_DRAG_MIME_ALT)
 }
 
 /**

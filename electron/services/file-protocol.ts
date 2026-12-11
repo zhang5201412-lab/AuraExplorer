@@ -42,9 +42,12 @@ const MAX_SIZE = 512
 /** 单文件体积上限（超过视为异常，不读） */
 const MAX_FILE_BYTES = 512 * 1024 * 1024
 
-/** 把本地绝对路径转成缩略图 URL（用 query 传路径，规避 URL 把 "D:" 当 hostname） */
-export function toThumbUrl(absPath: string, size = 256): string {
-  return `aura-file://thumb/?p=${encodeURIComponent(absPath)}&s=${size}`
+/**
+ * 把本地绝对路径转成缩略图 URL（用 query 传路径，规避 URL 把 "D:" 当 hostname）。
+ * @param iconFallback 无缩略图时是否回退系统图标（false 时直接 404，由前端决定用矢量还是位图）
+ */
+export function toThumbUrl(absPath: string, size = 256, iconFallback = true): string {
+  return `aura-file://thumb/?p=${encodeURIComponent(absPath)}&s=${size}${iconFallback ? '' : '&f=0'}`
 }
 
 /** 把本地绝对路径转成系统关联图标 URL */
@@ -120,6 +123,10 @@ export function registerFileProtocol(): void {
 
       const thumb = await getThumbnail(target, size)
       if (thumb) return pngResponse(thumb.data)
+
+      // f=0：前端明确要求「只给真缩略图」，不掺图标，便于它自己决定用矢量还是位图
+      const allowIconFallback = url.searchParams.get('f') !== '0'
+      if (!allowIconFallback) return new Response('No thumbnail', { status: 404 })
 
       // 没有系统缩略图 → 回退真实关联图标（彻底消除灰白方块）
       const icon = await getFileIcon(target)

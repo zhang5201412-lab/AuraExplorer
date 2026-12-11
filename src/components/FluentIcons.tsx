@@ -336,6 +336,14 @@ export function FluentFileIcon({
     )
   }
 
+  // 印刷格式：给个明确标签，避免看起来像空白纸张
+  if (e === 'eps') {
+    return <Paper size={size} className={className} accent="#7C5CC4" label="EPS" />
+  }
+  if (e === 'indd' || e === 'idml') {
+    return <Paper size={size} className={className} accent="#E2574C" label="ID" />
+  }
+
   return <Paper size={size} className={className} accent="#B9C4D0" />
 }
 

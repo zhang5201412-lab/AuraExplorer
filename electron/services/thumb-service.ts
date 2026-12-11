@@ -1,4 +1,4 @@
-import { app, nativeImage } from 'electron'
+import { app, nativeImage, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -117,6 +117,44 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
   })
 }
 
+/* ---------------- 快捷方式（.lnk）解析 ---------------- */
+
+interface ShortcutTarget {
+  /** 真实目标（.exe 等），可能为空 */
+  target: string
+  /** 自定义图标文件，可能为空 */
+  icon: string
+}
+
+/**
+ * 解析 Windows 快捷方式（v1.3.1 / BUG-029）。
+ * 直接对 .lnk 调 getFileIcon 只会得到通用空白页图标，
+ * 必须先用 shell.readShortcutLink 拿到 target / icon 再取图标。
+ */
+function resolveShortcut(target: string): ShortcutTarget | null {
+  if (process.platform !== 'win32') return null
+  try {
+    const details = shell.readShortcutLink(target)
+    const raw = details.icon || details.target || ''
+    // icon 可能是 "C:\a\b.exe,0" 形式，去掉尾部的 ,index
+    const iconPath = raw.replace(/,\s*-?\d+$/, '').trim()
+    const resolvedIcon = iconPath && fs.existsSync(iconPath) ? iconPath : ''
+    const resolvedTarget =
+      details.target && fs.existsSync(details.target) ? details.target : ''
+    if (!resolvedIcon && !resolvedTarget) return null
+    return { target: resolvedTarget, icon: resolvedIcon }
+  } catch {
+    return null
+  }
+}
+
+/** 快捷方式优先用自定义图标，其次用目标程序 */
+function shortcutSource(target: string): ShortcutTarget | null {
+  const sc = resolveShortcut(target)
+  if (!sc) return null
+  return { target: sc.target, icon: sc.icon }
+}
+
 /* ---------------- 缩略图 ---------------- */
 
 /** SVG 体积小且矢量无损，直接返回原文件（nativeImage 不能解码 SVG） */
@@ -137,6 +175,28 @@ function readRaw(target: string): CacheItem | null {
 async function buildThumbnail(target: string, size: number): Promise<CacheItem | null> {
   const ext = path.extname(target).slice(1).toLowerCase()
   if (ext === 'svg') return readRaw(target)
+
+  // .lnk：先解析出真实目标/自定义图标，再按目标取高清图标
+  if (ext === 'lnk') {
+    const sc = shortcutSource(target)
+    const source = sc?.icon || sc?.target
+    if (source) {
+      const fromTarget = await withTimeout(
+        nativeImage.createThumbnailFromPath(source, { width: size, height: size }),
+        THUMB_TIMEOUT,
+      )
+      if (fromTarget && !fromTarget.isEmpty()) {
+        const dim = fromTarget.getSize()
+        const img =
+          dim.width > size || dim.height > size
+            ? fromTarget.resize({ width: size, quality: 'best' })
+            : fromTarget
+        return { data: img.toPNG(), contentType: 'image/png' }
+      }
+      const sys = await app.getFileIcon(source, { size: 'large' }).catch(() => null)
+      if (sys && !sys.isEmpty()) return { data: sys.toPNG(), contentType: 'image/png' }
+    }
+  }
 
   try {
     const st = fs.statSync(target)
@@ -208,6 +268,31 @@ async function buildFileIcon(target: string): Promise<CacheItem | null> {
  */
 export function getFileIcon(target: string): Promise<CacheItem | null> {
   const ext = path.extname(target).slice(1).toLowerCase()
+
+  // 快捷方式按「具体路径」缓存，且必须解析目标后再取图标
+  if (ext === 'lnk') {
+    const lnkKey = target.toLowerCase()
+    if (iconByPath.has(lnkKey)) return Promise.resolve(iconByPath.get(lnkKey) ?? null)
+    return withSlot(async () => {
+      const sc = shortcutSource(target)
+      const source = sc?.icon || sc?.target
+      let item: CacheItem | null = null
+      if (source) {
+        item = await buildFileIcon(source)
+        if (!item) {
+          const hi = await withTimeout(
+            nativeImage.createThumbnailFromPath(source, { width: 256, height: 256 }),
+            THUMB_TIMEOUT,
+          )
+          if (hi && !hi.isEmpty()) item = { data: hi.toPNG(), contentType: 'image/png' }
+        }
+      }
+      if (!item) item = await buildFileIcon(target)
+      if (iconByPath.size < 1024) iconByPath.set(lnkKey, item)
+      return item
+    })
+  }
+
   const extKey = ext ? `ext:${ext}` : ''
 
   if (extKey && iconByExt.has(extKey)) return Promise.resolve(iconByExt.get(extKey) ?? null)

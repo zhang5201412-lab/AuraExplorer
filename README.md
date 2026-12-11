@@ -26,8 +26,8 @@
 
 | 产物 | 路径 | 说明 |
 | --- | --- | --- |
-| **便携版** | `release/AuraExplorer-1.3.0-portable.exe` | **双击即用，免安装**（80 MB） |
-| 安装包 | `release/AuraExplorer-1.3.0-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
+| **便携版** | `release/AuraExplorer-1.3.1-portable.exe` | **双击即用，免安装**（80 MB） |
+| 安装包 | `release/AuraExplorer-1.3.1-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
 | 解包版 | `release/win-unpacked/AuraExplorer.exe` | 绿色目录版，可直接运行（181 MB） |
 
 > 首次运行若被 SmartScreen 拦截：点「更多信息」→「仍要运行」（本版未做代码签名）。
@@ -105,7 +105,7 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 
 ---
 
-## 已验证状态（v1.3.0）
+## 已验证状态（v1.3.1）
 
 | 里程碑 | 验收项 | 结果 |
 | --- | --- | --- |
@@ -156,6 +156,9 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 | v1.3.0 | 全格式缩略图 | ✅ PSD/PDF/AI/CDR 不再 403 |
 | v1.3.0 | 真实关联图标 | ✅ 32px 系统图标，不再是灰白方块 |
 | v1.3.0 | 16 项并发 | ✅ 256ms，零报错 |
+| v1.3.1 | 拖拽固定标签 | ✅ 松手即生成，写盘且重启保留 |
+| v1.3.1 | 图标防马赛克 | ✅ 常见格式走矢量，位图限幅 ≤72px |
+| v1.3.1 | `.lnk` 图标 | ✅ 解析真实目标 + 箭头角标 |
 
 ---
 
@@ -323,7 +326,9 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 
 **缩略图与图标**
 - 图片、PSD、AI、PDF、INDD、CDR、视频等只要系统能出图就显示预览；
-- 没有预览的文件显示 Windows 真实关联图标（不再有灰白方块）；
+- 常见文档/压缩包（docx/xlsx/txt/ini/zip/rar/7z/eps…）用内置高清矢量图标，放大不糊；
+- 其余文件显示 Windows 真实关联图标，小图标按原尺寸 1.5 倍上限居中，不拉伸；
+- `.lnk` 快捷方式会解析真实目标程序图标，并叠加蓝色箭头角标；
 - 主进程并发限制 4 张 + 缓存 300 张，上百个 PSD 的目录也不会卡。
 
 ---
@@ -376,8 +381,8 @@ npm run dist
 
 | 产物 | 路径 | 大小 |
 | --- | --- | --- |
-| 便携版（双击即用） | `release/AuraExplorer-1.3.0-portable.exe` | 80 MB |
-| NSIS 安装包 | `release/AuraExplorer-1.3.0-setup.exe` | 81 MB |
+| 便携版（双击即用） | `release/AuraExplorer-1.3.1-portable.exe` | 80 MB |
+| NSIS 安装包 | `release/AuraExplorer-1.3.1-setup.exe` | 81 MB |
 | 解包目录 | `release/win-unpacked/AuraExplorer.exe` | 181 MB |
 
 安装包支持自定义安装路径，**不请求管理员权限**，不写入系统目录。

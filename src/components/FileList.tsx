@@ -10,6 +10,7 @@ import {
 import { describeType, formatDate, formatSize } from '../lib/format'
 import {
   AURA_DRAG_MIME,
+  AURA_DRAG_MIME_ALT,
   dragSession,
   registerDragResolver,
   resolveDragPayload,
@@ -265,8 +266,11 @@ function startItemDrag(e: React.DragEvent, entry: FileEntry, isSelected: boolean
   }
 
   dragSession.start(payload)
-  e.dataTransfer.effectAllowed = 'copyMove'
-  e.dataTransfer.setData(AURA_DRAG_MIME, JSON.stringify(payload.paths))
+  // effectAllowed 必须覆盖 dropEffect（move/copy/link），否则浏览器会判定投放非法而不派发 drop
+  e.dataTransfer.effectAllowed = 'all'
+  const encoded = JSON.stringify(payload.paths)
+  e.dataTransfer.setData(AURA_DRAG_MIME, encoded)
+  e.dataTransfer.setData(AURA_DRAG_MIME_ALT, encoded)
   e.dataTransfer.setData('text/plain', payload.paths.join('\n'))
 }
 
@@ -404,6 +408,7 @@ const FileCard = memo(function FileCard({
           <Thumbnail
             path={entry.path}
             name={entry.name}
+            ext={entry.ext}
             size={iconSize}
             bucket={256}
             rounded={iconSize < 160}

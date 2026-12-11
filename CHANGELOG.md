@@ -15,6 +15,59 @@
 
 ---
 
+## [1.3.1] - 2026-12-11
+
+修复 v1.3.0 拖拽固定标签失效与两类图标异常。
+
+### 修复 Fixed
+
+#### 1. 拖文件夹到快捷标签栏后不生成标签（BUG-028）
+- **根因**：`dragstart` 里 `effectAllowed = 'copyMove'`，而 `dragover` 里为「固定标签」设了
+  `dropEffect = 'link'`。按 HTML5 DnD 规范 dropEffect 必须是 effectAllowed 的子集，
+  `link ∉ copyMove` → 浏览器判定投放非法，**根本不派发 drop 事件**。
+  规则没错、气泡也出现了，只是松手后什么都收不到。
+- 固定标签改用 `dropEffect = 'copy'`，`effectAllowed = 'all'`（覆盖 move/copy/link）。
+- `dragstart` 同时写入 `application/x-aura-paths` 与 `application/x-aura-drag`
+  以及模块级 `dragSession`；`drop` 阶段若会话被清空，用 `dataTransfer.getData` 兜底恢复。
+- `onBarDrop` 强制 `preventDefault() + stopPropagation()`，并按结果给出明确反馈：
+  单个成功 → **「已固定快捷标签：XXX」**，重复 → 「该文件夹已经是快捷标签了」，
+  失败 → 「固定失败：<原因>」，不再静默吞错。
+- 气泡保持 `pointer-events-none`（已确认 `getComputedStyle().pointerEvents === 'none'`），不拦截 drop。
+
+#### 2. 小图标被拉成马赛克 + `.lnk` 显示空白纸张（BUG-029）
+- **不再把 32px 位图当缩略图**：`aura-file://thumb/` 新增 `f=0` 参数，可关闭「协议级图标回退」，
+  避免前端把 32px 图标误判成真缩略图后铺满容器。
+- **按真实分辨率分流**：`<img>` 加载后读 `naturalWidth`，
+  ≥128 → 真缩略图铺满；≤64 → 位图图标按「原尺寸 ×1.5 且 ≤72px」居中，绝不放大。
+- **常见格式改用高清矢量**：`.doc/.docx/.xls/.xlsx/.ppt/.pptx/.txt/.md/.ini/.zip/.rar/.7z/.tar/.eps`
+  无真缩略图时直接渲染内置 SVG（不发请求、任意尺寸锐利）。
+- **`.lnk` 解析**：主进程用 `shell.readShortcutLink()` 取 `target` / `icon`，
+  再 `createThumbnailFromPath(256)` → 失败回退 `getFileIcon(target, 'large')`；
+  快捷方式图标按「具体路径」缓存（不能按扩展名，否则所有 .lnk 会共用一张图）。
+- 快捷方式左下角叠加 **Win11 蓝色箭头角标**（白底小圆），保留辨识度。
+- 顺手补了 `.eps`（EPS 标签）与 `.indd/.idml`（ID 标签）矢量图标，不再像空白纸。
+
+### 变更 Changed
+- `Thumbnail` 新增 `ext` 属性；新增 `src/lib/crisp-icons.ts`（矢量优先集合与位图上限）。
+- `fs:thumbUrl` 支持第三个参数 `iconFallback`（默认 true）。
+- 版本号 `1.3.0` → **`1.3.1`**。
+
+### 验证 Verified
+
+| 验收项 | 实测 |
+| --- | --- |
+| 拖文件夹到标签栏松手 | ✅ 标签立即出现（0→1），Toast「已固定快捷标签：设计资源」 |
+| 写入 `pinned-tabs.json` | ✅ 文件内出现该标签 |
+| 重启后保留 | ✅ 重启后 `pinned` 列表与标签栏均显示「设计资源」 |
+| 气泡不拦截 drop | ✅ `pointer-events: none` |
+| 拖拽双 MIME | ✅ `x-aura-paths` + `x-aura-drag` + `text/plain` |
+| `.xlsx/.xls/.docx/.txt/.ini/.7z/.rar/.eps` | ✅ 全部走 SVG（DOM 中 `img=0, svg=1`），200px 下锐利无马赛克 |
+| `.lnk`（记事本 / AuraExplorer） | ✅ 解析出真实程序图标（48px），渲染限幅 **72px** + 箭头角标 |
+| PSD/PDF/AI/CDR 真实缩略图 | ✅ 逻辑未触碰（不在矢量集合内，仍优先取真缩略图） |
+| 打包版启动 | ✅ `version=1.3.1`，四个桥接齐全，32 个投放锚点 |
+
+---
+
 ## [1.3.0] - 2026-12-11
 
 **完整拖拽体系 + 拖拽固定标签 + Windows 原生全格式缩略图与真实图标**。
@@ -791,7 +844,8 @@ ImageReplace 依赖 Windows GDI+ 与**精确 DPI / 厘米换算**，任何 JS/Ca
 
 | 版本 | 日期 | 里程碑 | 摘要 |
 | --- | --- | --- | --- |
-| **1.3.0** | **2026-12-11** | **v1.3.0 拖拽与预览** | **完整拖拽体系（移动/复制/拖入/拖出）、拖拽固定快捷标签、全格式原生缩略图 + 真实系统图标（并发 4 / LRU 300）** |
+| **1.3.1** | **2026-12-11** | **v1.3.1 缺陷修复** | **修复拖拽固定标签不生效（dropEffect 非法）、小图标马赛克、`.lnk` 空白图标** |
+| 1.3.0 | 2026-12-11 | v1.3.0 拖拽与预览 | **完整拖拽体系（移动/复制/拖入/拖出）、拖拽固定快捷标签、全格式原生缩略图 + 真实系统图标（并发 4 / LRU 300）** |
 | 1.2.1 | 2026-12-11 | v1.2.1 体验修复 | **Ctrl+滚轮无级缩放（32~256px）、超长文件名完整显示、选中态全展开** |
 | 1.2.0 | 2026-12-11 | v1.2.0 原生工具 | **内置 C# 原生工具「净图替换」（ImageReplace 0.2.17）内嵌打包，效率工具箱第 4 个工具** |
 | 1.1.0 | 2026-12-11 | v1.1.0 体验升级 | **原生缩略图（LRU 200）、5 种 Win11 视图、彩色 Fluent 图标、独立快捷标签栏（» 溢出+搜索）、侧栏调宽与 Ctrl+B** |

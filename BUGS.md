@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.3.0 |
+| 文档版本 | v1.3.1 |
 | 最后更新 | 2026-12-10 |
 | 当前未关闭缺陷 | 0 |
 
@@ -70,6 +70,8 @@
 | BUG-025 | S1 | v1.2.1 / 交互 | 无法用拖拽移动/复制文件：文件项不可拖、文件夹/侧栏/面包屑/快捷标签都不是投放目标；也不能从系统拖入或拖出到 PS/AI/微信 | 1. 选中多个文件尝试拖到子文件夹 2. 无任何拖拽反馈 3. 从桌面拖文件进窗口无反应 | 全链路缺失：视图项未设 `draggable`、各容器无 `dragover/drop`、无对外 `webUtils.getPathForFile` 与 `webContents.startDrag` 桥接 | ① 新增 `drag-store` 统一携带 `{paths, sourceDir}`；② 投放目标覆盖：子文件夹卡片/行、侧栏常用位置与盘符、面包屑上级、快捷标签；③ `Ctrl` 拖动=复制，悬停高亮 + 「移动到/复制到 XXX」气泡；④ 同目录/父进子 前置拦截 + 友好提示；⑤ 外部拖入走 `webUtils.getPathForFile` → `fs:copy`；⑥ 拖出到外部走 `webContents.startDrag({files, icon})`，以「拖出窗口边界」为触发边界，避免与内部 DnD 冲突 | ✅ 移动/Ctrl 复制/侧栏/面包屑/子文件夹/同目录拦截 全部实测通过（详见 v1.3.0 验证表） | 已关闭 | 2026-12-11 |
 | BUG-026 | S2 | v1.2.1 / 快捷标签 | 只能通过右键「钉为常驻标签」固定，无法把文件夹直接拖到快捷标签栏完成固定 | 1. 拖动文件夹到快捷标签栏 2. 无高亮、松手无反应 | 快捷标签栏只实现了标签间排序拖拽，未处理外部文件拖入 | ① 标签栏容器接收文件投放：文件夹 → 虚线蓝框高亮 + 「松手固定为快捷标签」；② 松手调用 `pinned.add`，重名时友好提示并高亮原标签；③ 非文件夹显示禁止光标 + 明确文案；④ 拖到已有标签上 = 移入该文件夹（与拖到空白处固定区分） | ✅ 拖文件夹到标签栏→固定（0→1）、拖到已有标签→移入、拖文件→禁止提示，全部通过 | 已关闭 | 2026-12-11 |
 | BUG-027 | S1 | v1.2.1 / 缩略图与图标 | `.psd/.ai/.pdf/.indd/.cdr` 等设计文件在图标视图下不显示预览，且无缩略图时显示错图标或灰白方块 | 1. 进入含 PSD/AI/PDF 的目录 2. 图标视图无预览 3. 详细信息视图图标错误 | ① `aura-file://` 只服务 9 种图片扩展名，其余一律 403；② 无系统缩略图时没有回退到真实关联图标；③ 缩略图无并发限流，上百个 PSD 同时解码会卡顿 | ① 取消扩展名白名单（改为「必须是已存在文件」+ 体积上限校验）；② 新增 `aura-file://icon/?p=` 走 `app.getFileIcon(path,{size:'large'})` 取 Windows 真实关联图标并按扩展名缓存；③ 主进程缩略图加**并发 4 的队列**与 **LRU 300** 缓存；④ 前端图标/列表统一请求系统图标，文件夹保留 Win11 明黄立体图标 | ✅ PSD/PDF/AI/CDR/XLSX 不再 403；16 项并发 256ms 全成功；PNG 出 256×192 真缩略图 | 已关闭 | 2026-12-11 |
+| BUG-028 | S1 | v1.3.0 / 拖拽 | 拖文件夹到快捷标签栏：蓝框与「松手固定为快捷标签」气泡都出现了，但松手后标签没生成（无 Toast、无落盘） | 1. 图标视图选中一个文件夹 2. 拖到快捷标签栏空白处 3. 看到气泡后松手 | **`dragstart` 里把 `effectAllowed` 设为 `'copyMove'`，而 `dragover` 里为「固定标签」设了 `dropEffect = 'link'`**。HTML5 DnD 规范要求 dropEffect 必须是 effectAllowed 的子集，`link ∉ copyMove` → 浏览器判定投放非法，**不派发 drop 事件**。此前自动化测试是手工 dispatch drop，绕过了效果协商，所以没暴露 | ① 固定标签改用 `dropEffect='copy'`，`effectAllowed='all'`；② `startItemDrag` 同时写入 `application/x-aura-drag` 与 `application/x-aura-paths`，drop 时可用 `getData` 兜底；③ `dragend` 只在真正结束后清理会话（不在 drop 前清）；④ `onDrop` 必做 `preventDefault + stopPropagation`，并分别给成功/失败 Toast | ✅ 实测 0→1，Toast「已固定快捷标签：设计资源」，写盘并重启保留；气泡 pointer-events:none | 已关闭 | 2026-12-11 |
+| BUG-029 | S1 | v1.3.0 / 图标 | ① `.xlsx/.txt/.ini/.7z/.eps` 等只有 32px 系统图标的文件被 `w-full h-full` 拉成 116~200px，严重马赛克；② `.lnk` 快捷方式显示空白纸张 | 1. 大/超大图标视图观察 Office/压缩包/文本文件 2. 观察桌面快捷方式 | ① 前端不区分缩略图与 32px 图标，统一 `object-contain + w-full`；② 主进程未解析 `.lnk`，`app.getFileIcon` 对 `.lnk` 只返回通用空白页图标 | ① 图标来源区分：缩略图铺满，位图图标按原尺寸 ≤1.5 倍居中（外框浅灰圆角卡片）；② 常见文档/压缩格式在无缩略图时改用**内置高清 SVG 图标**，绝不拉伸位图；③ `.lnk` 走 `shell.readShortcutLink` 取 `target`/`icon`，再 `createThumbnailFromPath(256)` → 失败回退 `getFileIcon(target)`；④ 快捷方式左下角叠加 Win11 箭头角标 | ✅ 常见格式全部走 SVG（img=0/svg=1）；`.lnk` 显示真实程序图标，限幅 72px + 箭头角标 | 已关闭 | 2026-12-11 |
 
 ---
 
@@ -121,8 +123,8 @@
 
 | 指标 | 数值 |
 | --- | --- |
-| 累计登记 | 27 |
-| 已关闭 | 27 |
+| 累计登记 | 29 |
+| 已关闭 | 29 |
 | 未关闭 | 0 |
 | S1 未关闭 | 0 |
 | S2 未关闭 | 0 |
@@ -270,6 +272,19 @@
 > 说明：`.psd` 等伪造测试文件本身无合法结构，系统缩略图提供程序返回的就是关联图标；
 > 真实 PSD/PDF 在有 Shell 扩展的机器上会直接出 256px 预览。
 > 另实测桌面上的真实 `.psd` 已显示 Photoshop 彩色图标（截图佐证），不再是灰白方块。
+
+### v1.3.1 修复实测
+
+| 场景 | 结果 |
+| --- | --- |
+| 拖文件夹到标签栏松手 | ✅ 标签 0→1，Toast「已固定快捷标签：设计资源」 |
+| 写入 `pinned-tabs.json` | ✅ 文件内出现该标签 |
+| 重启后保留 | ✅ 重启后标签栏与列表均显示该标签 |
+| 气泡是否拦截 drop | ✅ `pointer-events: none` |
+| 拖拽 MIME | ✅ `application/x-aura-paths` + `application/x-aura-drag` + `text/plain` |
+| `.xlsx/.xls/.docx/.txt/.ini/.7z/.rar/.eps` | ✅ DOM 中 `img=0, svg=1`，200px 无马赛克 |
+| `.lnk`（记事本 / AuraExplorer） | ✅ 真实程序图标，渲染限幅 **72px** + 箭头角标 |
+| PSD/PDF/AI/CDR | ✅ 逻辑未变，仍优先真缩略图 |
 
 ---
 
