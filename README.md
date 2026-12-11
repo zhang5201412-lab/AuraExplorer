@@ -26,8 +26,8 @@
 
 | 产物 | 路径 | 说明 |
 | --- | --- | --- |
-| **便携版** | `release/AuraExplorer-1.0.0-portable.exe` | **双击即用，免安装**（80 MB） |
-| 安装包 | `release/AuraExplorer-1.0.0-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
+| **便携版** | `release/AuraExplorer-1.0.1-portable.exe` | **双击即用，免安装**（80 MB） |
+| 安装包 | `release/AuraExplorer-1.0.1-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
 | 解包版 | `release/win-unpacked/AuraExplorer.exe` | 绿色目录版，可直接运行（181 MB） |
 
 > 首次运行若被 SmartScreen 拦截：点「更多信息」→「仍要运行」（本版未做代码签名）。
@@ -105,7 +105,7 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 
 ---
 
-## 已验证状态（v1.0.0 全量回归）
+## 已验证状态（v1.0.1）
 
 | 里程碑 | 验收项 | 结果 |
 | --- | --- | --- |
@@ -133,6 +133,10 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 | M5 | 显示隐藏文件 | ✅ 61 项 → 108 项，含真实 Hidden 属性文件 |
 | M5 | **打包 exe 启动** | ✅ `version=1.0.0`，窗口创建、渲染完整 |
 | 全局 | 控制台报错 | ✅ **零报错** |
+| v1.0.1 | 目录读取 · 冷 | ✅ 36.9~39.2 ms（原 2100 ms） |
+| v1.0.1 | 目录读取 · 热 | ✅ 1.7~6.0 ms |
+| v1.0.1 | 点常驻标签 → 出内容 | ✅ **0.6~0.7 ms**，无「正在读取」 |
+| v1.0.1 | 标题栏拖拽区 | ✅ 空白区 `drag`、按钮 `no-drag`，双击最大化 |
 
 ---
 
@@ -273,8 +277,8 @@ npm run dist
 
 | 产物 | 路径 | 大小 |
 | --- | --- | --- |
-| 便携版（双击即用） | `release/AuraExplorer-1.0.0-portable.exe` | 80 MB |
-| NSIS 安装包 | `release/AuraExplorer-1.0.0-setup.exe` | 81 MB |
+| 便携版（双击即用） | `release/AuraExplorer-1.0.1-portable.exe` | 80 MB |
+| NSIS 安装包 | `release/AuraExplorer-1.0.1-setup.exe` | 81 MB |
 | 解包目录 | `release/win-unpacked/AuraExplorer.exe` | 181 MB |
 
 安装包支持自定义安装路径，**不请求管理员权限**，不写入系统目录。

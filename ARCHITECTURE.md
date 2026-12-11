@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.0.0 |
+| 文档版本 | v1.0.1 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -428,11 +428,60 @@ export const TOOL_REGISTRY: ToolDef[] = [ /* 新增工具只在这里加一行 *
 **隐藏文件判定（主进程 `fs:readDir`）**
 
 ```ts
-isHidden: dirent.name.startsWith('.') || isWindowsHidden(fullPath)
+isHidden = dirent.name.startsWith('.')            // Unix 习惯，零成本
+        || hiddenAttrSet.has(dirent.name)         // Windows 真实隐藏属性，来自缓存
 ```
 
-`isWindowsHidden` 用 `attrib <path>` 单次调用读取 `FILE_ATTRIBUTE_HIDDEN` 位，
-非 Windows 或调用异常时返回 `false` 安全回退。
+**性能红线（BUG-014 教训）**
+
+> 主进程热路径里**只允许 O(1) 次子进程调用**，且必须缓存。
+> v1.0.0 曾对每个条目调一次 `execFileSync('attrib')`，61 条目 = 2080 ms，
+> 用户点常驻标签直接卡 2 秒。
+
+现在的实现：
+
+| 环节 | 做法 | 实测 |
+| --- | --- | --- |
+| 目录枚举 | `fs.promises.readdir({ withFileTypes: true })` 拿到类型，省掉一半 stat | — |
+| 条目属性 | 其余 `stat` 走 `Promise.all` 并发 | 109 条目 ≈ 6 ms |
+| 隐藏属性 | **每目录单次** `attrib "<dir>\*" /d`，一次覆盖文件与目录 | 45 ms |
+| 编码 | `TextDecoder('gbk')` 解码 ANSI 输出，中文名不乱码 | — |
+| 缓存 | 60s TTL + 并发请求合并 + 最多 120 目录；写操作后按目录失效 | 命中 ≈ 1.7 ms |
+| 兜底 | 300ms 超时直接放弃（只影响 isHidden 精度，不阻塞列表） | — |
+
+隐藏属性扫描与目录列表**并行**：拿不到就先用「点开头」渲染，绝不阻塞首屏。
+
+**渲染进程 SWR 缓存**
+
+`useBrowser` 内部维护 `Map<dirLower, FileEntry[]>`（LRU 15 个目录）：
+
+- 命中缓存 → **立即渲染，不进入 loading 态**（不闪「正在读取…」），同时后台静默刷新；
+- 未命中 → 正常 loading；
+- `refresh()`（文件增删改后）→ 先删缓存再读，避免显示旧数据；
+- 有缓存时即使读取失败也保留旧内容，不白屏。
+
+---
+
+## 8. 自绘标题栏拖拽区域（BUG-015）
+
+`frame: false` 窗口能否拖动**完全由 `app-region` 决定**：Chromium 命中测试后
+把该区域交给系统当 `HTCAPTION`，JS 事件无法替代。
+
+**规则**
+
+| 元素 | 标记 |
+| --- | --- |
+| 标题栏主容器、应用名区、标签栏容器（含 `+` 右侧全部空白） | `app-drag` |
+| 常驻标签项、临时标签项、`+`、最小化/最大化/关闭 | `app-no-drag` |
+
+**反例（v1.0.0 的 bug）**：给 `flex-1` 的标签栏容器加 `app-no-drag`，
+它占满剩余宽度，等于把整片空白从拖拽区挖掉，窗口几乎拖不动。
+
+CSS 同时输出 `-webkit-app-region` 与 `app-region`，并加 `!important`，
+避免被 Tailwind 工具类层叠覆盖（`src/index.css` 的 `.app-drag` / `.app-no-drag`）。
+
+双击行为：标题栏空白处 `onDoubleClick` → 最大化/还原；按钮与标签内已 `stopPropagation`。
+
 
 ---
 

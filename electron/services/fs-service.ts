@@ -1,28 +1,119 @@
 import { app, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import type { DriveInfo, FileEntry, KnownFolder, OperationResult, PathInfo } from '../../src/types/ipc'
 
 /**
- * 判断 Windows 真实隐藏属性（FILE_ATTRIBUTE_HIDDEN）。
- * Windows 上 Node 没有原生 API 读取属性位，这里用 `attrib` 单次调用；
- * 非 Windows 或调用失败时返回 false，由「点开头」规则兜底。
+ * Windows 隐藏属性（FILE_ATTRIBUTE_HIDDEN）检测。
+ *
+ * ★ 性能铁律（BUG-014 教训）：
+ *   绝不允许「每个目录条目调用一次子进程」。v1.0.0 曾逐条 `execFileSync('attrib')`，
+ *   61 个条目要 2080ms，用户点常驻标签直接卡 2 秒。
+ *
+ * 现在的做法：
+ *   - 每个目录**只调用一次** `attrib "<dir>\*" /d`（实测 45ms，一次覆盖文件+目录）；
+ *   - 用 `TextDecoder('gbk')` 解码，中文名不会乱码；
+ *   - 结果按目录缓存 60s，重复访问 0 开销；
+ *   - 300ms 超时兜底，超时只影响隐藏属性，不影响列表返回；
+ *   - 非 Windows 直接返回空集合，仅用「点开头」规则。
  */
-function isWindowsHidden(fullPath: string): boolean {
-  if (process.platform !== 'win32') return false
-  try {
-    // attrib 输出形如 "A    H     D:\path\file"，H 位代表隐藏
-    const out = execFileSync('attrib', [fullPath], {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 1500,
+
+interface HiddenCacheEntry {
+  at: number
+  names: Set<string>
+}
+
+const HIDDEN_TTL = 60_000
+const HIDDEN_MAX_DIRS = 120
+const hiddenCache = new Map<string, HiddenCacheEntry>()
+/** 同一目录并发请求合并，避免重复拉起进程 */
+const hiddenInflight = new Map<string, Promise<Set<string>>>()
+
+/** 单次 attrib 扫描，返回该目录下带 H 标记的条目名集合 */
+function scanHiddenNames(dir: string): Promise<Set<string>> {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      resolve(new Set())
+      return
+    }
+
+    // 通配 + /d：一次列出该目录下所有文件与目录的属性
+    const child = execFile(
+      'attrib',
+      [`${dir}${path.sep}*`, '/d'],
+      { encoding: 'buffer', windowsHide: true, timeout: 3000, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve(new Set())
+          return
+        }
+        try {
+          // attrib 输出为系统 ANSI 代码页（中文环境是 GBK）
+          const text = new TextDecoder('gbk').decode(stdout as unknown as Buffer)
+          const names = new Set<string>()
+
+          for (const line of text.split(/\r?\n/)) {
+            if (!line.trim()) continue
+            // 形如: "   SH                H:\桌面\desktop.ini"
+            // 前 20 字符是属性位，之后是完整路径
+            const flags = line.slice(0, 20)
+            if (!/(^|\s)H(\s|$)/.test(flags)) continue
+
+            const full = line.slice(20).trim()
+            if (!full) continue
+            const name = full.split(/[\\/]/).pop()
+            if (name) names.add(name)
+          }
+
+          resolve(names)
+        } catch {
+          resolve(new Set())
+        }
+      },
+    )
+
+    // 双保险：即使底层超时机制失效，也不让调用方无限等待
+    const timer = setTimeout(() => {
+      try {
+        child.kill()
+      } catch {
+        /* ignore */
+      }
+      resolve(new Set())
+    }, 300)
+    child.on('exit', () => clearTimeout(timer))
+  })
+}
+
+/** 取目录的隐藏名集合（带 TTL 缓存 + 并发合并） */
+export function getHiddenNames(dir: string): Promise<Set<string>> {
+  const key = dir.toLowerCase()
+  const hit = hiddenCache.get(key)
+  if (hit && Date.now() - hit.at < HIDDEN_TTL) return Promise.resolve(hit.names)
+
+  const running = hiddenInflight.get(key)
+  if (running) return running
+
+  const task = scanHiddenNames(dir)
+    .then((names) => {
+      // 简单 LRU：超量时删最早插入的一条
+      if (hiddenCache.size >= HIDDEN_MAX_DIRS) {
+        const firstKey = hiddenCache.keys().next().value
+        if (firstKey) hiddenCache.delete(firstKey)
+      }
+      hiddenCache.set(key, { at: Date.now(), names })
+      return names
     })
-    const flags = out.slice(0, 20)
-    return /(^|[A-Z\s])H([A-Z\s]|$)/.test(flags)
-  } catch {
-    return false
-  }
+    .finally(() => hiddenInflight.delete(key))
+
+  hiddenInflight.set(key, task)
+  return task
+}
+
+/** 目录内容变更后主动失效缓存（新建/重命名/删除后调用） */
+export function invalidateHiddenCache(dir: string): void {
+  hiddenCache.delete(dir.toLowerCase())
 }
 
 /** 支持的图片扩展名（拼图引擎使用） */
@@ -99,15 +190,23 @@ export function listKnownFolders(): KnownFolder[] {
   return out
 }
 
-/** 读取目录条目；隐藏/系统文件保留但标记 isHidden */
-export function readDir(dirPath: string): FileEntry[] {
+/**
+ * 读取目录条目（异步，热路径）。
+ *
+ * 性能设计（BUG-014）：
+ *   1. `fs.promises.readdir({ withFileTypes: true })` 拿到类型，省掉一半 stat；
+ *   2. 剩余的 stat 用 `Promise.all` 并发，总耗时≈单次 stat；
+ *   3. 隐藏属性**每目录只问一次** attrib（带缓存），绝不逐条起进程；
+ *   4. 隐藏属性扫描超时/失败只影响 isHidden 精度，不阻塞列表返回。
+ */
+export async function readDir(dirPath: string): Promise<FileEntry[]> {
   const info = inspectPath(dirPath)
   if (!info.exists) throw new Error('路径不存在或已被移动')
   if (!info.isDirectory) throw new Error('目标不是文件夹')
 
   let dirents: fs.Dirent[]
   try {
-    dirents = fs.readdirSync(info.resolved, { withFileTypes: true })
+    dirents = await fs.promises.readdir(info.resolved, { withFileTypes: true })
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     if (code === 'EACCES' || code === 'EPERM') {
@@ -117,31 +216,43 @@ export function readDir(dirPath: string): FileEntry[] {
     throw err
   }
 
-  const entries: FileEntry[] = []
+  // 隐藏属性与目录列表并行，二者互不等待对方完成
+  const hiddenPromise = getHiddenNames(info.resolved)
 
-  for (const dirent of dirents) {
-    const fullPath = path.join(info.resolved, dirent.name)
-    try {
-      const st = fs.statSync(fullPath)
-      const isDirectory = st.isDirectory()
-      const rawExt = path.extname(dirent.name)
-      entries.push({
-        name: dirent.name,
-        path: fullPath,
-        isDirectory,
-        size: isDirectory ? 0 : st.size,
-        modifiedAt: st.mtimeMs,
-        ext: isDirectory ? '' : rawExt.replace('.', '').toLowerCase(),
-        // 双重判定：点开头（Unix 习惯）或 Windows 真实隐藏属性
-        isHidden: dirent.name.startsWith('.') || isWindowsHidden(fullPath),
-      })
-    } catch {
-      // 单个条目无权限（如系统文件）时跳过，不影响整个目录
+  const entries = await Promise.all(
+    dirents.map(async (dirent): Promise<FileEntry | null> => {
+      const fullPath = path.join(info.resolved, dirent.name)
+      try {
+        const st = await fs.promises.stat(fullPath)
+        const isDirectory = st.isDirectory()
+        const rawExt = path.extname(dirent.name)
+        return {
+          name: dirent.name,
+          path: fullPath,
+          isDirectory,
+          size: isDirectory ? 0 : st.size,
+          modifiedAt: st.mtimeMs,
+          ext: isDirectory ? '' : rawExt.replace('.', '').toLowerCase(),
+          // 先用「点开头」占位，隐藏属性集合到达后统一补齐
+          isHidden: dirent.name.startsWith('.'),
+        }
+      } catch {
+        // 单个条目无权限（如系统文件）时跳过，不影响整个目录
+        return null
+      }
+    }),
+  )
+
+  const hidden = await hiddenPromise
+  const list = entries.filter((e): e is FileEntry => e !== null)
+  if (hidden.size > 0) {
+    for (const e of list) {
+      if (!e.isHidden && hidden.has(e.name)) e.isHidden = true
     }
   }
 
   // 文件夹优先，其次按名称自然序
-  return entries.sort((a, b) => {
+  return list.sort((a, b) => {
     if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
     return a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' })
   })

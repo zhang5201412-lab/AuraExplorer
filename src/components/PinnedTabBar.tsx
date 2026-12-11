@@ -73,6 +73,7 @@ export function PinnedTabBar({
                 // Ctrl+左键 → 新标签页
                 onOpen(tab, e.ctrlKey || e.metaKey)
               }}
+              onDoubleClick={(e) => e.stopPropagation()}
               onAuxClick={(e) => {
                 // 中键 → 新标签页
                 if (e.button === 1) {
@@ -92,7 +93,8 @@ export function PinnedTabBar({
                 }
               }}
               className={[
-                'group relative flex h-[26px] shrink-0 cursor-pointer items-center gap-1.5 rounded-fluent border px-2 text-[12px] fluent-transition',
+                // app-no-drag：标签项本身可点击，绝不参与窗口拖拽（BUG-015）
+                'app-no-drag group relative flex h-[26px] shrink-0 cursor-pointer items-center gap-1.5 rounded-fluent border px-2 text-[12px] fluent-transition',
                 isActive
                   ? 'border-aura-accent/30 bg-aura-active font-medium text-aura-text'
                   : 'border-transparent text-aura-text-2 hover:border-aura-border hover:bg-white',

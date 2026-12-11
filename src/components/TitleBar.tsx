@@ -56,13 +56,22 @@ export function TitleBar({
   }
 
   return (
-    <div className="app-drag flex h-10 shrink-0 items-stretch border-b border-aura-border bg-aura-bg">
+    <div
+      className="app-drag app-drag-titlebar relative flex h-10 shrink-0 items-stretch border-b border-aura-border bg-aura-bg"
+      onDoubleClick={(e) => {
+        // 双击标题栏空白处 → 最大化/还原（Windows 原生行为）。
+        // 命中按钮/标签时不触发：这些元素自己 stopPropagation 或标记 no-drag
+        const el = e.target as HTMLElement
+        if (el.closest('.app-no-drag')) return
+        void handleMaximize()
+      }}
+    >
       {/* 应用标识 */}
-      <div className="flex items-center gap-2 pl-3 pr-2">
+      <div className="app-drag flex items-center gap-2 pl-3 pr-2">
         <div className="flex h-[22px] w-[22px] items-center justify-center rounded-md bg-aura-accent text-white">
           <FolderHeart size={12} strokeWidth={2.4} />
         </div>
-        <span className="whitespace-nowrap text-[12px] font-semibold tracking-tight text-aura-text">
+        <span className="app-drag whitespace-nowrap text-[12px] font-semibold tracking-tight text-aura-text">
           AuraExplorer
         </span>
       </div>
@@ -82,8 +91,12 @@ export function TitleBar({
         draggingId={pinDraggingId}
       />
 
-      {/* 标签页区 */}
-      <div className="app-no-drag flex min-w-0 flex-1 items-end gap-1 overflow-x-auto px-1 pb-[1px] scrollbar-none">
+      {/*
+        标签页区：容器本身**保持可拖拽**（继承父级 app-drag），
+        只有内部的标签项与 + 按钮标记 app-no-drag。
+        这样 + 号右侧到窗口按钮之间的大片空白都能拖动（BUG-015）。
+      */}
+      <div className="app-drag flex min-w-0 flex-1 items-end gap-1 overflow-x-auto px-1 pb-[1px] scrollbar-none">
         {tabs.map((tab) => {
           const isActive = tab.id === activeId
           const label = tab.path ? basename(tab.path) : '此电脑'
@@ -101,8 +114,9 @@ export function TitleBar({
                   onClose(tab.id)
                 }
               }}
+              onDoubleClick={(e) => e.stopPropagation()}
               className={[
-                'group relative flex h-[30px] max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-fluent px-2.5 text-[12px] fluent-transition',
+                'app-no-drag group relative flex h-[30px] max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-t-fluent px-2.5 text-[12px] fluent-transition',
                 isActive
                   ? 'bg-aura-surface text-aura-text shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]'
                   : 'text-aura-text-2 hover:bg-aura-hover',
@@ -141,15 +155,17 @@ export function TitleBar({
         <button
           type="button"
           onClick={onNew}
+          onDoubleClick={(e) => e.stopPropagation()}
           title="新建标签页 (Ctrl+T)"
-          className="mb-[3px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-fluent text-aura-text-2 fluent-transition hover:bg-aura-hover hover:text-aura-text"
+          className="app-no-drag mb-[3px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-fluent text-aura-text-2 fluent-transition hover:bg-aura-hover hover:text-aura-text"
         >
           <Plus size={14} />
         </button>
       </div>
 
-      {/* 自绘窗口控制按钮 */}
-      <div className="app-no-drag flex items-stretch">
+      {/* 自绘窗口控制按钮：容器不设 no-drag，仅按钮本身 no-drag，
+          容器内若有空隙仍可拖动窗口 */}
+      <div className="flex items-stretch">
         <WindowButton label="最小化" onClick={() => void window.aura.app.minimize()}>
           <Minus size={14} strokeWidth={1.8} />
         </WindowButton>
@@ -185,8 +201,9 @@ function WindowButton({
       aria-label={label}
       title={label}
       onClick={onClick}
+      onDoubleClick={(e) => e.stopPropagation()}
       className={[
-        'flex w-[46px] items-center justify-center text-aura-text fluent-transition',
+        'app-no-drag flex w-[46px] items-center justify-center text-aura-text fluent-transition',
         danger ? 'hover:bg-[#c42b1c] hover:text-white' : 'hover:bg-black/[0.06]',
       ].join(' ')}
     >

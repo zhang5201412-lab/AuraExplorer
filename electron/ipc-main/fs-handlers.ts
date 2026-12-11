@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import path from 'node:path'
 import { IPC } from '../ipc-channels'
 import type {
   DriveInfo,
@@ -36,7 +37,11 @@ export function registerFsHandlers(): void {
     wrap((): KnownFolder[] => svc.listKnownFolders()),
   )
 
-  ipcMain.handle(IPC.fs.readDir, wrap((_e, p: string): FileEntry[] => svc.readDir(p)))
+  // readDir 为异步（并发 stat + 单次隐藏属性扫描），wrap 已支持 Promise
+  ipcMain.handle(
+    IPC.fs.readDir,
+    wrap((_e, p: string): Promise<FileEntry[]> => svc.readDir(p)),
+  )
 
   ipcMain.handle(IPC.fs.getPathInfo, wrap((_e, p: string): PathInfo => svc.inspectPath(p)))
 
@@ -58,7 +63,11 @@ export function registerFsHandlers(): void {
 
   ipcMain.handle(
     IPC.fs.createFolder,
-    wrap((_e, parent: string, name: string): OperationResult => svc.createFolder(parent, name)),
+    wrap((_e, parent: string, name: string): OperationResult => {
+      const res = svc.createFolder(parent, name)
+      svc.invalidateHiddenCache(parent)
+      return res
+    }),
   )
 
   ipcMain.handle(
@@ -71,26 +80,40 @@ export function registerFsHandlers(): void {
 
   ipcMain.handle(
     IPC.fs.rename,
-    wrap((_e, p: string, newName: string): OperationResult => svc.renamePath(p, newName)),
+    wrap((_e, p: string, newName: string): OperationResult => {
+      const res = svc.renamePath(p, newName)
+      // 所属目录的隐藏属性快照已过期
+      svc.invalidateHiddenCache(path.dirname(p))
+      return res
+    }),
   )
 
   ipcMain.handle(
     IPC.fs.copy,
-    wrap((_e, sources: string[], targetDir: string): OperationResult =>
-      svc.copyPaths(sources, targetDir),
-    ),
+    wrap((_e, sources: string[], targetDir: string): OperationResult => {
+      const res = svc.copyPaths(sources, targetDir)
+      svc.invalidateHiddenCache(targetDir)
+      return res
+    }),
   )
 
   ipcMain.handle(
     IPC.fs.move,
-    wrap((_e, sources: string[], targetDir: string): OperationResult =>
-      svc.movePaths(sources, targetDir),
-    ),
+    wrap((_e, sources: string[], targetDir: string): OperationResult => {
+      const res = svc.movePaths(sources, targetDir)
+      svc.invalidateHiddenCache(targetDir)
+      for (const p of sources) svc.invalidateHiddenCache(path.dirname(p))
+      return res
+    }),
   )
 
   ipcMain.handle(
     IPC.fs.trash,
-    wrap((_e, paths: string[]): Promise<OperationResult> => svc.trashPaths(paths)),
+    wrap(async (_e, paths: string[]): Promise<OperationResult> => {
+      const res = await svc.trashPaths(paths)
+      for (const p of paths) svc.invalidateHiddenCache(path.dirname(p))
+      return res
+    }),
   )
 
   ipcMain.handle(

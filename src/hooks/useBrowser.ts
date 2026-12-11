@@ -93,7 +93,8 @@ export interface BrowserApi {
   openTab: (path?: string) => void
   closeTab: (id: string) => void
   activateTab: (id: string) => void
-  navigate: (path: string, opts?: { replace?: boolean }) => Promise<void>
+  /** 返回 false 表示目录不可读（不存在/无权限），调用方可据此提示 */
+  navigate: (path: string, opts?: { replace?: boolean }) => Promise<boolean>
   goBack: () => void
   goForward: () => void
   goUp: () => void
@@ -138,33 +139,72 @@ export function useBrowser(showHidden = false): BrowserApi {
     [patchTab, resolvedActiveId],
   )
 
-  /** 读取目录并写入该标签页 */
-  const loadPath = useCallback(
-    async (tabId: string, target: string) => {
-      patchTab(tabId, { loading: true, error: null, search: '', selected: new Set() })
+  /**
+   * 目录列表 SWR 缓存（BUG-014）。
+   * 最近 15 个目录的条目常驻内存：切回曾经打开过的文件夹时
+   * **立即用缓存渲染（不出现「正在读取…」）**，同时在后台静默刷新。
+   */
+  const dirCacheRef = useRef<Map<string, FileEntry[]>>(new Map())
+  const CACHE_MAX = 15
 
+  const readCache = useCallback((target: string): FileEntry[] | null => {
+    const key = target.toLowerCase()
+    const hit = dirCacheRef.current.get(key)
+    if (!hit) return null
+    // LRU：命中后挪到队尾
+    dirCacheRef.current.delete(key)
+    dirCacheRef.current.set(key, hit)
+    return hit
+  }, [])
+
+  const writeCache = useCallback((target: string, entries: FileEntry[]) => {
+    const key = target.toLowerCase()
+    dirCacheRef.current.delete(key)
+    dirCacheRef.current.set(key, entries)
+    if (dirCacheRef.current.size > CACHE_MAX) {
+      const oldest = dirCacheRef.current.keys().next().value
+      if (oldest) dirCacheRef.current.delete(oldest)
+    }
+  }, [])
+
+  /** 读取目录并写入该标签页（SWR：先缓存后网络）。返回是否读取成功 */
+  const loadPath = useCallback(
+    async (tabId: string, target: string): Promise<boolean> => {
       if (!target) {
         // 「此电脑」虚拟视图：不列文件，由 UI 渲染盘符网格
-        patchTab(tabId, { entries: [], loading: false, error: null })
-        return
+        patchTab(tabId, { entries: [], loading: false, error: null, search: '', selected: new Set() })
+        return true
+      }
+
+      const cached = readCache(target)
+      if (cached) {
+        // 命中缓存：0ms 出内容，且不进入 loading 态（不闪白屏）
+        patchTab(tabId, { entries: cached, loading: false, error: null, search: '', selected: new Set() })
+      } else {
+        patchTab(tabId, { loading: true, error: null, search: '', selected: new Set() })
       }
 
       const res = await window.aura.fs.readDir(target)
       if (!res.ok) {
-        patchTab(tabId, { entries: [], loading: false, error: res.error || '读取失败' })
-        return
+        // 有缓存时容忍失败，保留上次内容，避免"读不到就白屏"
+        if (!cached) patchTab(tabId, { entries: [], loading: false, error: res.error || '读取失败' })
+        else patchTab(tabId, { loading: false })
+        return false
       }
+
+      writeCache(target, res.data)
       patchTab(tabId, { entries: res.data, loading: false, error: null })
+      return true
     },
-    [patchTab],
+    [patchTab, readCache, writeCache],
   )
 
-  /** 导航到指定路径（写入历史栈） */
+  /** 导航到指定路径（写入历史栈）。返回 false 表示目录读取失败（含不存在） */
   const navigate = useCallback(
-    async (target: string, opts?: { replace?: boolean }) => {
+    async (target: string, opts?: { replace?: boolean }): Promise<boolean> => {
       const tabId = resolvedActiveId
       const tab = tabsRef.current.find((t) => t.id === tabId)
-      if (!tab) return
+      if (!tab) return false
 
       let history = tab.history
       let historyIndex = tab.historyIndex
@@ -175,7 +215,7 @@ export function useBrowser(showHidden = false): BrowserApi {
         // 同路径视为刷新，不新增历史
         await loadPath(tabId, target)
         patchTab(tabId, { path: target })
-        return
+        return true
       } else {
         // 丢弃前进分支
         history = [...history.slice(0, historyIndex + 1), target]
@@ -183,7 +223,7 @@ export function useBrowser(showHidden = false): BrowserApi {
       }
 
       patchTab(tabId, { path: target, history, historyIndex })
-      await loadPath(tabId, target)
+      return loadPath(tabId, target)
     },
     [resolvedActiveId, loadPath, patchTab],
   )
@@ -212,9 +252,11 @@ export function useBrowser(showHidden = false): BrowserApi {
     void navigate(parentPath(tab.path))
   }, [resolvedActiveId, navigate])
 
+  /** 文件操作后重新加载当前目录（强制绕过缓存，保证删/改后不显示旧数据） */
   const refresh = useCallback(async () => {
     const tab = tabsRef.current.find((t) => t.id === resolvedActiveId)
     if (!tab) return
+    dirCacheRef.current.delete(tab.path.toLowerCase())
     await loadPath(tab.id, tab.path)
   }, [resolvedActiveId, loadPath])
 

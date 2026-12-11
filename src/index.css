@@ -55,12 +55,24 @@ textarea {
   background-clip: content-box;
 }
 
-/* 窗口拖拽区（自绘标题栏用） */
+/* 窗口拖拽区（自绘标题栏用）
+ * 同时输出 -webkit-app-region 与 app-region，并用 !important 防止被
+ * Tailwind 工具类或后续 .app-no-drag 的层叠意外覆盖（BUG-015）。
+ */
 .app-drag {
-  -webkit-app-region: drag;
+  -webkit-app-region: drag !important;
+  app-region: drag !important;
 }
 .app-no-drag {
-  -webkit-app-region: no-drag;
+  -webkit-app-region: no-drag !important;
+  app-region: no-drag !important;
+}
+
+/* 拖拽区内未被按钮覆盖的空白处，双击应能最大化/还原（由 JS 处理事件） */
+.app-drag-titlebar {
+  -webkit-app-region: drag !important;
+  app-region: drag !important;
+  user-select: none;
 }
 
 @layer utilities {

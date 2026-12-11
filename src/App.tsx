@@ -149,26 +149,32 @@ export default function App() {
   }, [actions, active.path, browser])
 
   /** 打开常驻标签：校验路径 → 有效则导航，失效则友好提示 */
+  /**
+   * 打开常驻标签（BUG-014 优化）。
+   * 不再先发一次独立的 validate IPC，直接读目录；
+   * 读取失败才判定为失效并弹提示，省掉一次串行往返。
+   */
   const openPinned = useCallback(
     async (tab: PinnedTab, newTab: boolean) => {
-      const valid = await pinned.validate(tab.id)
-      if (!valid) {
-        setConfirm({
-          title: '该文件夹不存在或已移动',
-          message: `「${tab.alias}」指向的文件夹已不可访问（可能被删除、移动，或所在磁盘/U 盘已拔出）。\n\n路径：${tab.path}`,
-          confirmLabel: '移除该标签',
-          danger: true,
-          onConfirm: () => {
-            void pinned.remove(tab.id).then((ok) => {
-              if (ok) actions.toast('success', `已移除标签「${tab.alias}」`)
-            })
-          },
-        })
+      if (newTab) {
+        browser.openTab(tab.path)
         return
       }
 
-      if (newTab) browser.openTab(tab.path)
-      else await browser.navigate(tab.path)
+      const ok = await browser.navigate(tab.path)
+      if (ok) return
+
+      setConfirm({
+        title: '该文件夹不存在或已移动',
+        message: `「${tab.alias}」指向的文件夹已不可访问（可能被删除、移动，或所在磁盘/U 盘已拔出）。\n\n路径：${tab.path}`,
+        confirmLabel: '移除该标签',
+        danger: true,
+        onConfirm: () => {
+          void pinned.remove(tab.id).then((removed) => {
+            if (removed) actions.toast('success', `已移除标签「${tab.alias}」`)
+          })
+        },
+      })
     },
     [pinned, browser, actions],
   )
