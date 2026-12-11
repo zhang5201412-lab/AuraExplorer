@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.3.1 |
+| 文档版本 | v1.3.2 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -1054,6 +1054,55 @@ v1.3.0 的错配：
   否则前端会把 32px 图标误判成缩略图并铺满容器（这就是马赛克的根因）。
 - `.lnk` 的图标缓存必须**按具体路径**，不能按扩展名 —— 否则所有快捷方式共用一张图标。
 - 前端用 `naturalWidth` 兜底判断，即使后端行为变化也不会拉伸。
+
+## 19. 右键菜单体系（v1.3.2）
+
+### 19.1 三套菜单，同一组件
+
+`ContextMenu` 只负责**渲染**，菜单内容由 `App.openFileMenu` 按对象构造：
+
+| 右键对象 | 菜单形态 |
+| --- | --- |
+| 文件 | 快捷栏 + 打开 / 打开方式… / 复制地址 / 压缩 / 资源管理器 / 属性 |
+| 文件夹 | 快捷栏 + 打开 / 新标签页 / 钉标签 / 复制地址 / 压缩 / 资源管理器 / 属性 |
+| 空白 | 查看 ▸ / 排序方式 ▸ / 粘贴 / 新建 ▸ / 刷新 / 固定标签 / 工具 / 资源管理器 |
+
+`MenuItem.children` 触发一级子菜单；`ContextMenuState.quickActions` 渲染顶部横向图标栏。
+
+### 19.2 定位与边缘防溢出（踩坑）
+
+```ts
+const w = el.offsetWidth   // ✅ 布局盒，不受 transform 影响
+const h = el.offsetHeight
+const left = state.x + w > maxX ? state.x - w : state.x   // 越界翻转
+```
+
+**不能用 `getBoundingClientRect()`**：菜单进场动画 `animate-menu-in` 带 `scale`，
+首次测量只有 0.96 倍宽，clamp 完动画结束宽度又涨回去 → 仍然溢出 1~5px（实测）。
+另外动画期间布局不变，`ResizeObserver` 不触发，必须额外监听 `animationend` 再修一次。
+最后再加 CSS `max-width/max-height: calc(100vw/100vh - 16px)` 兜底。
+
+### 19.3 零依赖 ZIP
+
+`archive-service.ts`：
+
+- 写：本地文件头 → DEFLATE(`zlib.deflateRawSync`) → 中央目录 → EOCD；
+  文件名带 UTF-8 标志位 `0x0800`；压缩后不比原文件小则存原始数据。
+- 读：从尾部找 `0x06054b50` → 读中央目录 → 按 offset 定位本地头 → `inflateRawSync`。
+- **Zip-Slip 防护**：解出的每个路径必须 `resolve` 后仍在目标目录内，否则跳过。
+- 上限：不支持 ZIP64（超 4GB 的包直接报错，不静默出错）。
+
+### 19.4 系统「打开方式」
+
+主进程用 `spawn` 调 `shell32.dll,OpenAs_RunDLL <path>`（`detached` + `unref`）。
+只有系统弹窗才能枚举完整的已注册应用（PS / AI / 浏览器），绝不能自己造一个列表。
+
+### 19.5 剪贴板
+
+渲染进程 `navigator.clipboard` 在窗口失焦时抛 `Document is not focused`（实测），
+统一走 `app:writeClipboard` → 主进程 `clipboard.writeText`。
+
+---
 
 ---
 

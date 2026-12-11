@@ -9,6 +9,7 @@ import type { AuraApi } from '../src/types/ipc'
 const api: AuraApi = {
   app: {
     getInfo: () => ipcRenderer.invoke(IPC.app.getInfo),
+    writeClipboard: (text) => ipcRenderer.invoke(IPC.app.writeClipboard, text),
     minimize: () => ipcRenderer.invoke(IPC.app.minimize),
     maximizeToggle: () => ipcRenderer.invoke(IPC.app.maximizeToggle),
     close: () => ipcRenderer.invoke(IPC.app.close),
@@ -33,6 +34,10 @@ const api: AuraApi = {
       ipcRenderer.invoke(IPC.fs.thumbUrl, path, size, iconFallback),
     iconUrl: (path) => ipcRenderer.invoke(IPC.fs.iconUrl, path),
     startDrag: (paths) => ipcRenderer.invoke(IPC.fs.startDrag, paths),
+    openWith: (path) => ipcRenderer.invoke(IPC.fs.openWith, path),
+    zip: (paths, targetDir) => ipcRenderer.invoke(IPC.fs.zip, paths, targetDir),
+    unzip: (zipPath) => ipcRenderer.invoke(IPC.fs.unzip, zipPath),
+    stat: (path) => ipcRenderer.invoke(IPC.fs.stat, path),
     /**
      * 外部拖入时把 File 换成真实磁盘路径。
      * Electron 32+ 移除了 File.path，必须走 webUtils.getPathForFile。

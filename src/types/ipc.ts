@@ -30,6 +30,26 @@ export interface FileEntry {
   isHidden: boolean
 }
 
+/** 属性弹窗数据（v1.3.2） */
+export interface FileStatDetail {
+  path: string
+  name: string
+  isDirectory: boolean
+  /** 字节；目录为 0 */
+  size: number
+  /** 千字节展示用的精确字节数（目录为递归统计） */
+  totalSize: number
+  /** 目录内直接子项数量 */
+  itemCount: number
+  birthtime: number
+  modifiedAt: number
+  /** 只读属性 */
+  readonly: boolean
+  hidden: boolean
+  /** 小写扩展名（不含点） */
+  ext: string
+}
+
 export interface PathInfo {
   exists: boolean
   isDirectory: boolean
@@ -109,6 +129,8 @@ export interface ImageReplaceLaunch {
 export interface AuraApi {
   app: {
     getInfo: () => Promise<IpcResult<AppInfo>>
+    /** 写入系统剪贴板（渲染进程 clipboard 在无焦点时会失败，走主进程更稳） */
+    writeClipboard: (text: string) => Promise<IpcResult<null>>
     minimize: () => Promise<IpcResult<null>>
     maximizeToggle: () => Promise<IpcResult<boolean>>
     close: () => Promise<IpcResult<null>>
@@ -139,6 +161,14 @@ export interface AuraApi {
     startDrag: (paths: string[]) => Promise<IpcResult<null>>
     /** 外部拖入：把 DataTransfer 的 File 换成磁盘绝对路径（Electron 32+ 必须用 webUtils） */
     pathForFile: (file: File) => string
+    /** 呼出系统「打开方式…」弹窗（v1.3.2） */
+    openWith: (path: string) => Promise<IpcResult<null>>
+    /** 零依赖 ZIP 压缩（v1.3.2） */
+    zip: (paths: string[], targetDir: string) => Promise<IpcResult<{ zipPath: string; entries: number }>>
+    /** 解压到同名子文件夹（v1.3.2） */
+    unzip: (zipPath: string) => Promise<IpcResult<{ dir: string; files: number }>>
+    /** 属性弹窗所需的详细信息（v1.3.2） */
+    stat: (path: string) => Promise<IpcResult<FileStatDetail>>
   }
   store: {
     read: (key: string) => Promise<IpcResult<unknown>>

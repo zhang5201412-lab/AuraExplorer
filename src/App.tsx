@@ -12,9 +12,20 @@ import {
   ArrowLeft,
   ArrowRight,
   PinOff,
+  SquarePlus,
+  LayoutGrid,
+  Link2,
+  FileArchive,
+  PackageOpen,
+  Info,
+  Check,
+  RefreshCw,
+  Images,
+  Wand2,
+  ArrowDownWideNarrow,
 } from 'lucide-react'
 import type { DriveInfo, FileEntry, KnownFolder } from './types/ipc'
-import type { PinnedTab, SortField } from './types/models'
+import { VIEW_MODES, type PinnedTab, type SortField } from './types/models'
 import { useBrowser } from './hooks/useBrowser'
 import { useFileActions } from './hooks/useFileActions'
 import { usePinnedTabs } from './hooks/usePinnedTabs'
@@ -25,7 +36,11 @@ import Toolbar from './components/Toolbar'
 import FileList from './components/FileList'
 import ThisPCView from './components/ThisPCView'
 import StatusBar from './components/StatusBar'
-import ContextMenu, { type ContextMenuState, type MenuItem } from './components/ContextMenu'
+import ContextMenu, {
+  type ContextMenuState,
+  type MenuItem,
+  type QuickAction,
+} from './components/ContextMenu'
 import ConfirmDialog, { type ConfirmState } from './components/ConfirmDialog'
 import ToastStack from './components/ToastStack'
 import PinDialog, { type PinDialogState } from './components/PinDialog'
@@ -35,6 +50,7 @@ import { useSettings } from './hooks/useSettings'
 import CollageDialog, { pickCollageImages } from './features/collage/CollageDialog'
 import ToolboxPanel from './features/toolbox/ToolboxPanel'
 import BatchRenameDialog from './features/toolbox/BatchRenameDialog'
+import PropertiesDialog from './components/PropertiesDialog'
 import { type ToolDef, type ToolRunContext, getTool } from './features/toolbox/tool-registry'
 import { useToolbox } from './features/toolbox/useToolbox'
 import { isInside, normalizeDir, samePath } from './lib/drag-session'
@@ -661,91 +677,295 @@ export default function App() {
     setPinDragOverId(null)
   }, [])
 
+  /* ---------------- 右键菜单（v1.3.2） ---------------- */
+
+  /** 属性弹窗目标 */
+  const [propsPath, setPropsPath] = useState<string | null>(null)
+
+  /** 复制完整路径到剪贴板（Ctrl+Shift+C） */
+  const copyPathOf = useCallback(
+    async (targets: FileEntry[]) => {
+      if (targets.length === 0) return
+      // 走主进程剪贴板：渲染进程 clipboard 在窗口失焦时会直接抛错
+      const res = await window.aura.app.writeClipboard(targets.map((t) => t.path).join('\n'))
+      if (res.ok) actions.toast('success', '已复制路径')
+      else actions.toast('error', `复制路径失败：${res.error ?? '未知错误'}`)
+    },
+    [actions],
+  )
+
+  /** 压缩为 ZIP（零依赖，当前目录生成） */
+  const zipTargets = useCallback(
+    async (targets: FileEntry[]) => {
+      if (!active.path || targets.length === 0) return
+      const res = await window.aura.fs.zip(targets.map((t) => t.path), active.path)
+      if (!res.ok) {
+        actions.toast('error', `压缩失败：${res.error ?? '未知错误'}`)
+        return
+      }
+      actions.toast('success', `已压缩为 ${res.data.zipPath.split('\\').pop()}`)
+      await browser.reload()
+    },
+    [actions, active.path, browser],
+  )
+
+  /** 解压到当前文件夹（同名子目录） */
+  const unzipTarget = useCallback(
+    async (entry: FileEntry) => {
+      const res = await window.aura.fs.unzip(entry.path)
+      if (!res.ok) {
+        actions.toast('error', `解压失败：${res.error ?? '未知错误'}`)
+        return
+      }
+      actions.toast(
+        'success',
+        `已解压 ${res.data.files} 个文件到「${res.data.dir.split('\\').pop()}」`,
+      )
+      await browser.reload()
+    },
+    [actions, browser],
+  )
+
+  /** 呼出系统「打开方式…」 */
+  const openWithTarget = useCallback(
+    async (entry: FileEntry) => {
+      const res = await window.aura.fs.openWith(entry.path)
+      if (!res.ok) actions.toast('error', `无法打开「打开方式」：${res.error ?? '未知错误'}`)
+    },
+    [actions],
+  )
+
+  /** 新建文本文档 */
+  const newTextFile = useCallback(async () => {
+    if (!active.path) return
+    const res = await window.aura.fs.createFile(active.path, '新建文本文档.txt', '')
+    if (!res.ok) {
+      actions.toast('error', `新建失败：${res.error ?? '未知错误'}`)
+      return
+    }
+    actions.toast('success', '已新建文本文档')
+    await browser.reload()
+    browser.setRenaming(res.data.path ?? null)
+  }, [active.path, actions, browser])
+
   // 右键菜单项构造
   const openFileMenu = useCallback(
     (e: React.MouseEvent, entry: FileEntry | null) => {
       e.preventDefault()
       const hasSel = selectedEntries.length > 0
+      /** 多选时作用于全部选中项，否则只作用于当前右键项 */
+      const targets =
+        entry && hasSel && selectedEntries.some((x) => x.path === entry.path)
+          ? selectedEntries
+          : entry
+            ? [entry]
+            : []
+      const multi = targets.length > 1
+      const isDir = !!entry?.isDirectory
+      const isZip = !!entry && !isDir && entry.ext === 'zip'
 
-      const items: MenuItem[] = entry
-        ? [
-            { id: 'open', label: '打开', icon: <FolderOpen size={13} /> },
-            { id: 'reveal', label: '在资源管理器中显示', icon: <FolderSearch size={13} /> },
-            { id: 'sep1', label: '', separator: true },
-            { id: 'rename', label: '重命名', shortcut: 'F2', icon: <Pencil size={13} /> },
-            { id: 'copy', label: '复制', shortcut: 'Ctrl+C', icon: <Copy size={13} /> },
-            { id: 'cut', label: '剪切', shortcut: 'Ctrl+X', icon: <Scissors size={13} /> },
-            {
-              id: 'paste',
-              label: '粘贴',
-              shortcut: 'Ctrl+V',
-              icon: <ClipboardPaste size={13} />,
-              disabled: !actions.hasClipboard || !entry.isDirectory,
-            },
-            { id: 'sep2', label: '', separator: true },
-            // 仅文件夹可钉为常驻标签
-            {
-              id: 'pin',
-              label: '钉为常驻标签',
-              icon: <Pin size={13} />,
-              disabled: !entry.isDirectory,
-            },
-            { id: 'sep3', label: '', separator: true },
-            { id: 'delete', label: '删除（移至回收站）', shortcut: 'Delete', danger: true, icon: <Trash2 size={13} /> },
-          ]
-        : [
-            {
-              id: 'newFolder',
-              label: '新建文件夹',
-              shortcut: 'Ctrl+Shift+N',
-              disabled: !active.path,
-            },
-            {
-              id: 'paste-blank',
-              label: '粘贴',
-              shortcut: 'Ctrl+V',
-              disabled: !actions.hasClipboard || !active.path,
-            },
-            { id: 'sep1', label: '', separator: true },
-            { id: 'refresh', label: '刷新', shortcut: 'F5' },
-          ]
+      /* ---------------- 文件 / 文件夹 ---------------- */
+      if (entry) {
+        const quickActions: QuickAction[] = [
+          { id: 'cut', label: '剪切', icon: <Scissors size={15} />, disabled: !hasSel },
+          { id: 'copy', label: '复制', icon: <Copy size={15} />, disabled: !hasSel },
+          {
+            id: 'paste',
+            label: '粘贴到此处',
+            icon: <ClipboardPaste size={15} />,
+            disabled: !actions.hasClipboard || !isDir,
+          },
+          { id: 'rename', label: '重命名', icon: <Pencil size={15} />, disabled: multi },
+          { id: 'delete', label: '删除（移至回收站）', icon: <Trash2 size={15} />, danger: true },
+        ]
 
-      const rect = { x: e.clientX, y: e.clientY }
-      setMenu({ x: rect.x, y: rect.y, items })
+        const items: MenuItem[] = [
+          { id: 'open', label: '打开', shortcut: 'Enter', icon: <FolderOpen size={13} /> },
+          ...(isDir
+            ? [
+                { id: 'openNewTab', label: '在新标签页中打开', icon: <SquarePlus size={13} /> },
+                { id: 'pin', label: '钉为常驻标签', icon: <Pin size={13} /> },
+              ]
+            : [{ id: 'openWith', label: '打开方式…', icon: <LayoutGrid size={13} /> }]),
+          { id: 'sep1', label: '', separator: true },
+          {
+            id: 'copyPath',
+            label: '复制文件地址',
+            shortcut: 'Ctrl+Shift+C',
+            icon: <Link2 size={13} />,
+          },
+          { id: 'sep2', label: '', separator: true },
+          {
+            id: 'zip',
+            label: multi ? `压缩选中 ${targets.length} 项为 ZIP` : '压缩为 ZIP 文件',
+            icon: <FileArchive size={13} />,
+          },
+          ...(isZip
+            ? [{ id: 'unzip', label: '解压到当前文件夹', icon: <PackageOpen size={13} /> }]
+            : []),
+          { id: 'sep3', label: '', separator: true },
+          {
+            id: 'reveal',
+            label: '在系统资源管理器中显示',
+            icon: <FolderSearch size={13} />,
+          },
+          { id: 'props', label: '属性', shortcut: 'Alt+Enter', icon: <Info size={13} /> },
+        ]
 
-      // 菜单选中后的分发（存到 ref，避免闭包过期）
+        setMenu({ x: e.clientX, y: e.clientY, items, quickActions })
+
+        menuHandlerRef.current = (id: string) => {
+          switch (id) {
+            // 顶部快捷栏
+            case 'cut':
+              if (hasSel) actions.copyToClipboard(targets.map((t) => t.path), 'cut')
+              break
+            case 'copy':
+              if (hasSel) actions.copyToClipboard(targets.map((t) => t.path), 'copy')
+              break
+            case 'paste':
+              if (isDir) {
+                void actions.paste(entry.path).then((ok) => {
+                  if (ok) void browser.reload()
+                })
+              }
+              break
+            case 'rename':
+              browser.setRenaming(entry.path)
+              break
+            case 'delete':
+              requestDelete()
+              break
+            // 菜单项
+            case 'open':
+              handleOpen(entry)
+              break
+            case 'openNewTab':
+              if (isDir) browser.openTab(entry.path)
+              break
+            case 'pin':
+              if (isDir) openPinDialog(entry.path)
+              break
+            case 'openWith':
+              if (!isDir) void openWithTarget(entry)
+              break
+            case 'copyPath':
+              void copyPathOf(targets)
+              break
+            case 'zip':
+              void zipTargets(targets)
+              break
+            case 'unzip':
+              if (isZip) void unzipTarget(entry)
+              break
+            case 'reveal':
+              void actions.revealInExplorer(entry)
+              break
+            case 'props':
+              setPropsPath(entry.path)
+              break
+          }
+        }
+        return
+      }
+
+      /* ---------------- 空白处 ---------------- */
+      const activePreset = viewMode === 'details' ? 'details' : presetForSize(iconSize)
+      const tick = (on: boolean) => (on ? <Check size={12} /> : <span className="h-3 w-3" />)
+
+      const items: MenuItem[] = [
+        {
+          id: 'view',
+          label: '查看',
+          icon: <LayoutGrid size={13} />,
+          children: VIEW_MODES.map((m) => ({
+            id: `view:${m.key}`,
+            label: m.label,
+            icon: tick(activePreset === m.key),
+          })),
+        },
+        {
+          id: 'sortby',
+          label: '排序方式',
+          icon: <ArrowDownWideNarrow size={13} />,
+          children: [
+            { id: 'sort:name', label: '名称', icon: tick(active.sortField === 'name') },
+            {
+              id: 'sort:modifiedAt',
+              label: '修改日期',
+              icon: tick(active.sortField === 'modifiedAt'),
+            },
+            { id: 'sort:type', label: '类型', icon: tick(active.sortField === 'type') },
+            { id: 'sort:size', label: '大小', icon: tick(active.sortField === 'size') },
+            { id: 'sep-sort', label: '', separator: true },
+            { id: 'sort:asc', label: '升序', icon: tick(active.sortDirection === 'asc') },
+            { id: 'sort:desc', label: '降序', icon: tick(active.sortDirection === 'desc') },
+          ],
+        },
+        { id: 'sep1', label: '', separator: true },
+        {
+          id: 'paste-blank',
+          label: '粘贴',
+          shortcut: 'Ctrl+V',
+          icon: <ClipboardPaste size={13} />,
+          disabled: !actions.hasClipboard || !active.path,
+        },
+        {
+          id: 'new',
+          label: '新建',
+          icon: <SquarePlus size={13} />,
+          disabled: !active.path,
+          children: [
+            { id: 'newFolder', label: '文件夹', shortcut: 'Ctrl+Shift+N' },
+            { id: 'newText', label: '文本文档', shortcut: '.txt' },
+          ],
+        },
+        { id: 'refresh', label: '刷新', shortcut: 'F5', icon: <RefreshCw size={13} /> },
+        { id: 'sep2', label: '', separator: true },
+        {
+          id: 'pinHere',
+          label: '把当前文件夹固定到快捷标签栏',
+          icon: <Pin size={13} />,
+          disabled: !active.path,
+        },
+        { id: 'sep3', label: '', separator: true },
+        {
+          id: 'collage',
+          label: '一键图片拼图',
+          icon: <Images size={13} />,
+          disabled: selectedEntries.length === 0,
+        },
+        { id: 'imageReplace', label: '在此处打开净图替换', icon: <Wand2 size={13} /> },
+        {
+          id: 'revealBlank',
+          label: '在系统资源管理器中打开',
+          icon: <FolderSearch size={13} />,
+          disabled: !active.path,
+        },
+      ]
+
+      setMenu({ x: e.clientX, y: e.clientY, items })
+
       menuHandlerRef.current = (id: string) => {
+        if (id.startsWith('view:')) {
+          changeViewMode(id.slice(5) as ViewMode)
+          return
+        }
+        if (id.startsWith('sort:')) {
+          const key = id.slice(5)
+          if (key === 'asc' || key === 'desc') {
+            if (active.sortDirection !== key) browser.toggleSortDirection()
+          } else {
+            browser.setSort(key as 'name' | 'modifiedAt' | 'type' | 'size')
+          }
+          return
+        }
         switch (id) {
-          case 'open':
-            if (entry) handleOpen(entry)
-            break
-          case 'reveal':
-            if (entry) void actions.revealInExplorer(entry)
-            break
-          case 'rename':
-            if (entry) browser.setRenaming(entry.path)
-            break
-          case 'copy':
-            if (hasSel) actions.copyToClipboard(selectedEntries.map((s) => s.path), 'copy')
-            break
-          case 'cut':
-            if (hasSel) actions.copyToClipboard(selectedEntries.map((s) => s.path), 'cut')
-            break
-          case 'paste':
-            if (entry?.isDirectory) {
-              void actions.paste(entry.path).then((ok) => {
-                if (ok) void browser.reload()
-              })
-            }
-            break
-          case 'delete':
-            requestDelete()
-            break
-          case 'pin':
-            if (entry?.isDirectory) openPinDialog(entry.path)
-            break
           case 'newFolder':
             void handleNewFolder()
+            break
+          case 'newText':
+            void newTextFile()
             break
           case 'paste-blank':
             void actions.paste(active.path).then((ok) => {
@@ -755,19 +975,45 @@ export default function App() {
           case 'refresh':
             void browser.refresh()
             break
+          case 'pinHere':
+            if (active.path) openPinDialog(active.path)
+            break
+          case 'collage':
+            openCollage()
+            break
+          case 'imageReplace':
+            {
+              const tool = getTool('imageReplace')
+              if (tool) runTool(tool)
+            }
+            break
+          case 'revealBlank':
+            if (active.path) void window.aura.fs.showInExplorer(active.path)
+            break
         }
       }
     },
     [
+      active.path,
+      active.sortField,
+      active.sortDirection,
       selectedEntries,
       actions,
       browser,
-      active.path,
       handleOpen,
-      requestDelete,
       handleNewFolder,
-      menuHandlerRef,
       openPinDialog,
+      requestDelete,
+      changeViewMode,
+      viewMode,
+      iconSize,
+      openCollage,
+      runTool,
+      copyPathOf,
+      zipTargets,
+      unzipTarget,
+      openWithTarget,
+      newTextFile,
     ],
   )
 
@@ -1080,6 +1326,7 @@ export default function App() {
           toast={actions.toast}
         />
       )}
+      {propsPath && <PropertiesDialog path={propsPath} onClose={() => setPropsPath(null)} />}
       <ToolboxPanel
         open={toolboxOpen}
         isEnabled={toolbox.isEnabled}

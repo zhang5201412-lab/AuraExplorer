@@ -7,6 +7,7 @@
 export const IPC = {
   app: {
     getInfo: 'app:getInfo',
+    writeClipboard: 'app:writeClipboard',
     minimize: 'app:minimize',
     maximizeToggle: 'app:maximizeToggle',
     close: 'app:close',
@@ -28,6 +29,10 @@ export const IPC = {
     thumbUrl: 'fs:thumbUrl',
     iconUrl: 'fs:iconUrl',
     startDrag: 'fs:startDrag',
+    openWith: 'fs:openWith',
+    zip: 'fs:zip',
+    unzip: 'fs:unzip',
+    stat: 'fs:stat',
   },
   store: {
     read: 'store:read',

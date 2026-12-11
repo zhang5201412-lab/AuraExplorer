@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, clipboard, ipcMain } from 'electron'
 import { IPC } from '../ipc-channels'
 import type { AppInfo, IpcResult } from '../../src/types/ipc'
 import { getUserDataPath } from '../services/store-service'
@@ -11,6 +11,16 @@ function senderWindow(event: Electron.IpcMainInvokeEvent): BrowserWindow | null 
 }
 
 export function registerAppHandlers(appVersion: string): void {
+  // 渲染进程 clipboard 在窗口失焦时会抛 'Document is not focused'，统一走主进程
+  ipcMain.handle(IPC.app.writeClipboard, (_e, text: string): IpcResult<null> => {
+    try {
+      clipboard.writeText(typeof text === 'string' ? text : '')
+      return ok(null)
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error))
+    }
+  })
+
   ipcMain.handle(IPC.app.getInfo, (): IpcResult<AppInfo> => {
     try {
       return ok({

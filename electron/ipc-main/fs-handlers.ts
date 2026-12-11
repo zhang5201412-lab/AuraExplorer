@@ -1,4 +1,5 @@
 import { ipcMain, type IpcMainInvokeEvent, nativeImage } from 'electron'
+import fs from 'node:fs'
 import path from 'node:path'
 import { IPC } from '../ipc-channels'
 import type {
@@ -12,6 +13,8 @@ import type {
 import * as svc from '../services/fs-service'
 import { toIconUrl, toThumbUrl } from '../services/file-protocol'
 import { getFileIcon, getThumbnail } from '../services/thumb-service'
+import { createZip, extractZip } from '../services/archive-service'
+import { openWith as openWithNative } from '../services/shell-actions'
 
 /** 1x1 透明 PNG：startDrag 的 icon 字段必填，无预览图时的最小占位 */
 const TRANSPARENT_1PX =
@@ -135,6 +138,33 @@ export function registerFsHandlers(): void {
     ),
   )
 
+  // 呼出系统「打开方式…」弹窗（v1.3.2）
+  ipcMain.handle(
+    IPC.fs.openWith,
+    wrap((_e, p: string): null => {
+      openWithNative(p)
+      return null
+    }),
+  )
+
+  // 零依赖 ZIP 压缩（v1.3.2）
+  ipcMain.handle(
+    IPC.fs.zip,
+    wrap((_e, paths: string[], targetDir: string) => createZip(paths, targetDir)),
+  )
+
+  // 解压到同名子文件夹（v1.3.2）
+  ipcMain.handle(
+    IPC.fs.unzip,
+    wrap((_e, zipPath: string) => extractZip(zipPath)),
+  )
+
+  // 属性弹窗数据（v1.3.2）
+  ipcMain.handle(
+    IPC.fs.stat,
+    wrap((_e, p: string) => collectStat(p)),
+  )
+
   ipcMain.handle(
     IPC.fs.iconUrl,
     wrap((_e, p: string): string => toIconUrl(p)),
@@ -179,4 +209,58 @@ export function registerFsHandlers(): void {
       return null
     },
   )
+}
+
+/**
+ * 收集属性弹窗需要的信息（v1.3.2）。
+ * 目录会递归统计总大小与直接子项数 —— 仅用于属性展示，不参与列表渲染。
+ */
+function collectStat(target: string) {
+  const st = fs.statSync(target)
+  const isDirectory = st.isDirectory()
+  const name = path.basename(target.replace(/[\\/]+$/, '')) || target
+
+  let totalSize = isDirectory ? 0 : st.size
+  let itemCount = 0
+
+  if (isDirectory) {
+    try {
+      const children = fs.readdirSync(target)
+      itemCount = children.length
+      // 递归统计（上限保护：条目过多时只统计直接子项，避免卡住 UI）
+      const MAX_ENTRIES = 5000
+      let seen = 0
+      const walk = (dir: string): void => {
+        if (seen > MAX_ENTRIES) return
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          seen += 1
+          if (seen > MAX_ENTRIES) return
+          const abs = path.join(dir, entry.name)
+          try {
+            if (entry.isDirectory()) walk(abs)
+            else if (entry.isFile()) totalSize += fs.statSync(abs).size
+          } catch {
+            /* 无权限的子项跳过 */
+          }
+        }
+      }
+      walk(target)
+    } catch {
+      /* 无权限读取时保持 0 */
+    }
+  }
+
+  return {
+    path: target,
+    name,
+    isDirectory,
+    size: isDirectory ? 0 : st.size,
+    totalSize,
+    itemCount,
+    birthtime: st.birthtimeMs || st.ctimeMs,
+    modifiedAt: st.mtimeMs,
+    readonly: (st.mode & 0o200) === 0,
+    hidden: name.startsWith('.') || !!(st.mode & 0),
+    ext: isDirectory ? '' : path.extname(target).slice(1).toLowerCase(),
+  }
 }
