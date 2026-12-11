@@ -29,6 +29,7 @@ import ContextMenu, { type ContextMenuState, type MenuItem } from './components/
 import ConfirmDialog, { type ConfirmState } from './components/ConfirmDialog'
 import ToastStack from './components/ToastStack'
 import PinDialog, { type PinDialogState } from './components/PinDialog'
+import CollageDialog, { pickCollageImages } from './features/collage/CollageDialog'
 
 /**
  * 应用壳（M3）：Win11 Fluent 布局 + 自定义常驻文件夹标签
@@ -43,6 +44,8 @@ export default function App() {
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [pinDialog, setPinDialog] = useState<PinDialogState | null>(null)
+  /** 拼图弹窗开关 */
+  const [collageOpen, setCollageOpen] = useState(false)
   /** 拖拽排序状态 */
   const [pinDragId, setPinDragId] = useState<string | null>(null)
   const [pinDragOverId, setPinDragOverId] = useState<string | null>(null)
@@ -271,6 +274,22 @@ export default function App() {
     },
     [pinned, openPinned, openPinDialog, actions],
   )
+
+  /** 当前目录里的可拼图图片 */
+  const collageImages = useMemo(() => pickCollageImages(active.entries), [active.entries])
+
+  /** 打开拼图弹窗：无图片时只提示，不开空弹窗 */
+  const openCollage = useCallback(() => {
+    if (!active.path) {
+      actions.toast('error', '请先打开一个文件夹')
+      return
+    }
+    if (collageImages.length === 0) {
+      actions.toast('info', '当前文件夹没有可拼接的图片')
+      return
+    }
+    setCollageOpen(true)
+  }, [active.path, collageImages.length, actions])
 
   /** 拖拽排序 */
   const onPinDragStart = useCallback((e: React.DragEvent, tab: PinnedTab) => {
@@ -587,6 +606,8 @@ export default function App() {
         onDelete={requestDelete}
         onSort={(f: SortField) => browser.setSort(f)}
         onViewMode={browser.setViewMode}
+        collageImageCount={collageImages.length}
+        onCollage={openCollage}
       />
 
       <div className="flex min-h-0 flex-1">
@@ -635,6 +656,15 @@ export default function App() {
       <ContextMenu state={menu} onClose={() => setMenu(null)} onSelect={onMenuSelect} />
       <ConfirmDialog state={confirm} onClose={() => setConfirm(null)} />
       <PinDialog state={pinDialog} onClose={() => setPinDialog(null)} />
+      {collageOpen && (
+        <CollageDialog
+          dir={active.path}
+          entries={active.entries}
+          onClose={() => setCollageOpen(false)}
+          onSaved={() => void browser.reload()}
+          toast={actions.toast}
+        />
+      )}
       <ToastStack toasts={actions.toasts} onDismiss={actions.dismissToast} />
     </div>
   )

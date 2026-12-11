@@ -109,4 +109,20 @@ export interface AuraApi {
     /** 返回 { [tabId]: 路径是否仍然有效 } */
     validate: (ids: string[]) => Promise<IpcResult<Record<string, boolean>>>
   }
+  collage: {
+    /** 保存到指定目录，返回最终文件路径 */
+    saveToDir: (payload: {
+      dir: string
+      dataUrl: string
+      format: 'png' | 'jpg'
+    }) => Promise<IpcResult<OperationResult>>
+    /** 系统另存为对话框 */
+    saveAs: (payload: {
+      dataUrl: string
+      format: 'png' | 'jpg'
+      defaultDir?: string
+    }) => Promise<IpcResult<OperationResult>>
+    /** 写入系统剪贴板 */
+    copyToClipboard: (payload: { dataUrl: string; format: 'png' | 'jpg' }) => Promise<IpcResult<OperationResult>>
+  }
 }

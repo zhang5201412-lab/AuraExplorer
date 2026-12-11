@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v0.3.0 |
+| 文档版本 | v0.4.0 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -102,11 +102,13 @@ AuraExplorer/
 │  │  ├─ fs-handlers.ts
 │  │  ├─ store-handlers.ts
 │  │  ├─ pinned-handlers.ts   # 常驻标签 IPC
+│  │  ├─ collage-handlers.ts  # 拼图导出 IPC
 │  │  └─ app-handlers.ts
 │  └─ services/
 │     ├─ fs-service.ts
 │     ├─ store-service.ts
 │     ├─ pinned-tabs-service.ts  # 原子写入 + 损坏降级
+│     ├─ collage-service.ts      # dataURL → 落盘/剪贴板
 │     └─ file-protocol.ts     # aura-file:// 缩略图协议
 ├─ src/
 │  ├─ main.tsx                # React 挂载
@@ -139,7 +141,9 @@ AuraExplorer/
 │  │  ├─ FileGlyph.tsx        # 扩展名 → 图标与配色
 │  │  └─ Thumbnail.tsx        # aura-file 缩略图
 │  └─ features/
-│     ├─ collage/             # M4
+│     ├─ collage/             # M4 一键图片拼图
+│     │  ├─ collage-renderer.ts   # 布局 + Canvas 绘制（纯函数）
+│     │  └─ CollageDialog.tsx     # 拼图弹窗
 │     └─ toolbox/             # M5
 ├─ scripts/
 │  ├─ dev.mjs                 # 开发模式编排（vite + esbuild watch + electron）
@@ -255,6 +259,85 @@ type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: s
 
 **色板**：`PIN_COLORS` 定义 6 种 Win11 柔和色（蓝/紫/青/绿/橙/粉），存储只存 `key` 不存色值，
 未来调整配色无需迁移历史数据。
+
+### 4.5 拼图导出域 `collage:*`（M4 新增）
+
+渲染进程用 Canvas 2D 生成 dataURL，主进程只负责「落盘 / 剪贴板」。
+**渲染进程不接触文件系统，主进程不碰像素**，职责边界清晰，且完全规避原生图像库。
+
+| 通道 | 入参 | 出参 | 说明 |
+| --- | --- | --- | --- |
+| `collage:saveToDir` | `{ dir, dataUrl, format }` | `IpcResult<OperationResult>` | 保存到当前文件夹，同名自动追加 `(1)(2)` |
+| `collage:saveAs` | `{ dataUrl, format, defaultDir? }` | `IpcResult<OperationResult>` | 系统另存为对话框；取消返回 `ok:false` |
+| `collage:copyToClipboard` | `{ dataUrl, format }` | `IpcResult<OperationResult>` | `nativeImage.createFromDataURL` + `clipboard.writeImage` |
+
+**dataURL 契约**
+
+- 只接受 `data:image/png;base64,` 与 `data:image/jpeg;base64,` 前缀，其余抛「格式非法」。
+- `decodeDataUrl()` 统一解析 MIME 与 Buffer，三处复用。
+
+**命名规则**：`Aura拼图_YYYYMMDD_HHmmss.<ext>`，如 `Aura拼图_20261211_090631.png`。
+
+**落盘可靠性**：先写 `<target>.tmp` 再 `fs.renameSync`，避免生成半截图片。
+
+**剪贴板**：`nativeImage.createFromDataURL` 后校验 `isEmpty()`，为空则抛出可读原因
+（JPG 在部分平台解析异常时不会静默失败）。
+
+---
+
+## 4.6 拼图渲染引擎（渲染进程）
+
+文件：`src/features/collage/collage-renderer.ts`（纯函数，无 React 依赖）
+
+**布局模型**
+
+```
+┌────────────────────────────────────┐
+│  padding ( = gap )                 │
+│  ┌──────┐ gap ┌──────┐             │  cellW
+│  │ 图 1 │     │ 图 2 │             │
+│  └──────┘     └──────┘             │
+│  pic1.png     pic2.png             │  labelH（可选）
+└────────────────────────────────────┘
+```
+
+- 列数 `columns` ∈ {2,3,4,5}，行数 `rows = ceil(count / columns)`
+- 间距由 `COLLAGE_SPACING_PX` 映射：compact 8 / medium 16 / loose 28
+- `padding = gap`，保证四周留白与格间距一致
+
+**防爆内存三层防护**
+
+| 层 | 措施 | 阈值 |
+| --- | --- | --- |
+| 1 | 图片数上限，超限默认选中前 36 张并提示可调整 | `COLLAGE_MAX_IMAGES = 36` |
+| 2 | 总像素上限，超出则单格尺寸按 0.9 逐级缩小（最多 40 次） | `COLLAGE_MAX_PIXELS = 40e6` |
+| 3 | 单边上限，同样触发降级 | `COLLAGE_MAX_SIDE = 8192` |
+
+> 为什么是 40MP 而不是 Chromium 的 ~268MP 崩溃线：
+> 40MP RGBA 位图约占 160MB 显存/内存，已接近低配机器的安全边界；
+> 再大容易出现「导出空白」或整窗卡死。
+
+**缩放模式**
+
+- `contain`（完整显示）：`scale = min(boxW/iw, boxH/ih)`，居中绘制，边缘留白，**不裁切**
+- `cover`（整齐铺满）：`scale = max(boxW/iw, boxH/ih)`，配合 `ctx.rect + ctx.clip` 居中裁切
+
+**文件名省略**：二分查找裁切点，保留扩展名，中间插 `…`，避免长文件名溢出格子。
+
+**性能设计**
+
+| 机制 | 作用 |
+| --- | --- |
+| `Map<path, HTMLImageElement>` 缓存 | 切换列数/间距/文件名等选项时不重新解码，只重绘 |
+| 并发限 4 预加载 | 避免几十张大图同时解码造成内存尖峰 |
+| 单图失败隔离 | 该格渲染灰底 +「加载失败」，不阻塞整体导出 |
+| 图片加载走 `aura-file://` | Chromium 自行解码与缓存，零 base64 IPC 开销 |
+
+**跨源污染（关键）**
+
+Canvas 调用 `toDataURL()` 时若包含跨源图片会抛 `SecurityError`。
+本项目 `aura-file:` 已注册为 `standard: true, secure: true` 特权 scheme，
+与渲染进程同源，实测 `toDataURL()` 正常（详见 `BUGS.md` BUG-007 的协议演进）。
 
 ---
 

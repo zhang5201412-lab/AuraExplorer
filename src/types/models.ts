@@ -58,22 +58,55 @@ export interface ClipboardState {
   paths: string[]
 }
 
-/** 拼图配置 */
+/** 拼图：缩放方式 */
+export type CollageFitMode = 'contain' | 'cover'
+
+/** 拼图：间距风格 */
+export type CollageSpacing = 'compact' | 'medium' | 'loose'
+
+/** 拼图：导出格式 */
+export type CollageFormat = 'png' | 'jpg'
+
+/** 拼图配置（用户可调项，保持极简） */
 export interface CollageOptions {
+  /** 每行列数 2/3/4/5 */
   columns: number
-  cellSize: number
+  /** contain=完整显示不裁切；cover=整齐铺满居中裁切 */
+  fitMode: CollageFitMode
+  /** 间距风格 */
+  spacing: CollageSpacing
+  /** 是否在图片下方标注文件名 */
   showFileName: boolean
-  backgroundColor: string
-  gap: number
+  /** 导出格式 */
+  format: CollageFormat
 }
 
 export const DEFAULT_COLLAGE_OPTIONS: CollageOptions = {
   columns: 4,
-  cellSize: 320,
+  fitMode: 'contain',
+  spacing: 'medium',
   showFileName: true,
-  backgroundColor: '#ffffff',
-  gap: 8,
+  format: 'png',
 }
+
+/** 间距风格 → 像素值 */
+export const COLLAGE_SPACING_PX: Record<CollageSpacing, number> = {
+  compact: 8,
+  medium: 16,
+  loose: 28,
+}
+
+/** 可拼图的图片扩展名（严格按 PRD） */
+export const COLLAGE_IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'bmp'] as const
+
+/** 单次拼图最多图片数（防爆内存） */
+export const COLLAGE_MAX_IMAGES = 36
+
+/** 画布安全像素上限（约 40MP，远低于 Chromium 的 ~268MP 崩溃线） */
+export const COLLAGE_MAX_PIXELS = 40_000_000
+
+/** 画布单边上限 */
+export const COLLAGE_MAX_SIDE = 8192
 
 /** 工具箱开关文件 */
 export interface ToolboxFile {

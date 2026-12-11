@@ -44,6 +44,11 @@ const api: AuraApi = {
     reorder: (ids) => ipcRenderer.invoke(IPC.pinned.reorder, ids),
     validate: (ids) => ipcRenderer.invoke(IPC.pinned.validate, ids),
   },
+  collage: {
+    saveToDir: (payload) => ipcRenderer.invoke(IPC.collage.saveToDir, payload),
+    saveAs: (payload) => ipcRenderer.invoke(IPC.collage.saveAs, payload),
+    copyToClipboard: (payload) => ipcRenderer.invoke(IPC.collage.copyToClipboard, payload),
+  },
 }
 
 contextBridge.exposeInMainWorld('aura', api)

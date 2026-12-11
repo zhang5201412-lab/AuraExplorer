@@ -40,6 +40,11 @@ export const IPC = {
     reorder: 'pinned:reorder',
     validate: 'pinned:validate',
   },
+  collage: {
+    saveToDir: 'collage:saveToDir',
+    saveAs: 'collage:saveAs',
+    copyToClipboard: 'collage:copyToClipboard',
+  },
 } as const
 
 /** store 允许的 key 白名单，防止路径穿越 */

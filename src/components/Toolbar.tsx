@@ -10,6 +10,7 @@ import {
   List,
   LayoutGrid,
   Check,
+  Images,
 } from 'lucide-react'
 import type { SortField, SortDirection, ViewMode } from '../types/models'
 
@@ -21,6 +22,8 @@ interface Props {
   hasSelection: boolean
   canPaste: boolean
   canCreate: boolean
+  /** 当前目录是否有可拼图图片 */
+  collageImageCount: number
   onNewFolder: () => void
   onRename: () => void
   onCopy: () => void
@@ -29,6 +32,7 @@ interface Props {
   onDelete: () => void
   onSort: (field: SortField) => void
   onViewMode: (v: ViewMode) => void
+  onCollage: () => void
 }
 
 const SORT_LABELS: { field: SortField; label: string }[] = [
@@ -46,6 +50,7 @@ export function Toolbar({
   hasSelection,
   canPaste,
   canCreate,
+  collageImageCount,
   onNewFolder,
   onRename,
   onCopy,
@@ -54,9 +59,32 @@ export function Toolbar({
   onDelete,
   onSort,
   onViewMode,
+  onCollage,
 }: Props) {
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-aura-border bg-aura-surface px-2">
+      {/* 一键拼图：核心亮点 2，做成强调按钮更醒目 */}
+      <button
+        type="button"
+        onClick={onCollage}
+        title={
+          collageImageCount > 0
+            ? `一键拼图（当前文件夹 ${collageImageCount} 张图片）`
+            : '一键拼图（当前文件夹没有图片）'
+        }
+        className="mr-1 flex h-8 items-center gap-1.5 rounded-fluent border border-aura-accent/35 bg-aura-active px-2.5 text-[12px] font-medium text-aura-accent fluent-transition hover:border-aura-accent/60 hover:bg-aura-active/70"
+      >
+        <Images size={15} strokeWidth={2} />
+        <span>一键拼图</span>
+        {collageImageCount > 0 && (
+          <span className="rounded-full bg-white/70 px-1.5 py-px text-[10px] text-aura-accent">
+            {collageImageCount}
+          </span>
+        )}
+      </button>
+
+      <Divider />
+
       <ToolButton label="新建文件夹 (Ctrl+Shift+N)" disabled={!canCreate} onClick={onNewFolder}>
         <FolderPlus size={16} />
       </ToolButton>
