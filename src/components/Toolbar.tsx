@@ -11,6 +11,10 @@ import {
   LayoutGrid,
   Check,
   Images,
+  Palette,
+  Wrench,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 import type { SortField, SortDirection, ViewMode } from '../types/models'
 
@@ -24,6 +28,11 @@ interface Props {
   canCreate: boolean
   /** 当前目录是否有可拼图图片 */
   collageImageCount: number
+  /** 工具箱开关决定快捷入口是否显示 */
+  showCollageEntry: boolean
+  showRenameEntry: boolean
+  /** 隐藏文件显示状态 */
+  showHidden: boolean
   onNewFolder: () => void
   onRename: () => void
   onCopy: () => void
@@ -33,6 +42,9 @@ interface Props {
   onSort: (field: SortField) => void
   onViewMode: (v: ViewMode) => void
   onCollage: () => void
+  onBatchRename: () => void
+  onToggleHidden: () => void
+  onOpenToolbox: () => void
 }
 
 const SORT_LABELS: { field: SortField; label: string }[] = [
@@ -51,6 +63,9 @@ export function Toolbar({
   canPaste,
   canCreate,
   collageImageCount,
+  showCollageEntry,
+  showRenameEntry,
+  showHidden,
   onNewFolder,
   onRename,
   onCopy,
@@ -60,30 +75,48 @@ export function Toolbar({
   onSort,
   onViewMode,
   onCollage,
+  onBatchRename,
+  onToggleHidden,
+  onOpenToolbox,
 }: Props) {
   return (
     <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-aura-border bg-aura-surface px-2">
-      {/* 一键拼图：核心亮点 2，做成强调按钮更醒目 */}
-      <button
-        type="button"
-        onClick={onCollage}
-        title={
-          collageImageCount > 0
-            ? `一键拼图（当前文件夹 ${collageImageCount} 张图片）`
-            : '一键拼图（当前文件夹没有图片）'
-        }
-        className="mr-1 flex h-8 items-center gap-1.5 rounded-fluent border border-aura-accent/35 bg-aura-active px-2.5 text-[12px] font-medium text-aura-accent fluent-transition hover:border-aura-accent/60 hover:bg-aura-active/70"
-      >
-        <Images size={15} strokeWidth={2} />
-        <span>一键拼图</span>
-        {collageImageCount > 0 && (
-          <span className="rounded-full bg-white/70 px-1.5 py-px text-[10px] text-aura-accent">
-            {collageImageCount}
-          </span>
-        )}
-      </button>
+      {/* 一键拼图：受工具箱开关控制 */}
+      {showCollageEntry && (
+        <button
+          type="button"
+          onClick={onCollage}
+          title={
+            collageImageCount > 0
+              ? `一键拼图（当前文件夹 ${collageImageCount} 张图片）`
+              : '一键拼图（当前文件夹没有图片）'
+          }
+          className="mr-1 flex h-8 items-center gap-1.5 rounded-fluent border border-aura-accent/35 bg-aura-active px-2.5 text-[12px] font-medium text-aura-accent fluent-transition hover:border-aura-accent/60 hover:bg-aura-active/70"
+        >
+          <Images size={15} strokeWidth={2} />
+          <span>一键拼图</span>
+          {collageImageCount > 0 && (
+            <span className="rounded-full bg-white/70 px-1.5 py-px text-[10px] text-aura-accent">
+              {collageImageCount}
+            </span>
+          )}
+        </button>
+      )}
 
-      <Divider />
+      {/* 批量重命名：受工具箱开关控制 */}
+      {showRenameEntry && (
+        <button
+          type="button"
+          onClick={onBatchRename}
+          title="批量重命名选中文件"
+          className="mr-1 flex h-8 items-center gap-1.5 rounded-fluent border border-aura-border bg-white px-2.5 text-[12px] text-aura-text-2 fluent-transition hover:border-aura-accent/40 hover:bg-aura-active hover:text-aura-accent"
+        >
+          <Palette size={14} strokeWidth={2} />
+          <span>批量重命名</span>
+        </button>
+      )}
+
+      {(showCollageEntry || showRenameEntry) && <Divider />}
 
       <ToolButton label="新建文件夹 (Ctrl+Shift+N)" disabled={!canCreate} onClick={onNewFolder}>
         <FolderPlus size={16} />
@@ -108,6 +141,36 @@ export function Toolbar({
       </ToolButton>
 
       <div className="flex-1" />
+
+      {/* 隐藏文件开关 */}
+      <button
+        type="button"
+        onClick={onToggleHidden}
+        aria-pressed={showHidden}
+        title={showHidden ? '当前显示隐藏文件，点击隐藏' : '当前不显示隐藏文件，点击显示'}
+        className={[
+          'flex h-8 items-center gap-1.5 rounded-fluent border px-2.5 text-[12px] fluent-transition',
+          showHidden
+            ? 'border-aura-accent/40 bg-aura-active text-aura-accent'
+            : 'border-aura-border bg-white text-aura-text-2 hover:bg-aura-hover',
+        ].join(' ')}
+      >
+        {showHidden ? <Eye size={14} /> : <EyeOff size={14} />}
+        <span>{showHidden ? '显示隐藏项' : '隐藏项'}</span>
+      </button>
+
+      {/* 效率工具箱入口 */}
+      <button
+        type="button"
+        onClick={onOpenToolbox}
+        title="效率工具箱：管理内置工具与快捷入口"
+        className="flex h-8 items-center gap-1.5 rounded-fluent border border-aura-border bg-white px-2.5 text-[12px] text-aura-text fluent-transition hover:border-aura-accent/40 hover:bg-aura-active hover:text-aura-accent"
+      >
+        <Wrench size={14} strokeWidth={2} />
+        <span>工具箱</span>
+      </button>
+
+      <Divider />
 
       <SortMenu field={sortField} direction={sortDirection} onSort={onSort} />
 

@@ -23,7 +23,6 @@ export interface TabState {
   /** 正在重命名的条目路径 */
   renamingPath: string | null
 }
-
 let tabSeq = 0
 function nextTabId(): string {
   tabSeq += 1
@@ -112,7 +111,7 @@ export interface BrowserApi {
   reload: () => Promise<void>
 }
 
-export function useBrowser(): BrowserApi {
+export function useBrowser(showHidden = false): BrowserApi {
   const [tabs, setTabs] = useState<TabState[]>(() => [createTab('')])
   const [activeId, setActiveId] = useState<string>(() => '')
   const tabsRef = useRef(tabs)
@@ -306,14 +305,15 @@ export function useBrowser(): BrowserApi {
     await loadPath(tab.id, tab.path)
   }, [resolvedActiveId, loadPath])
 
-  // 排序 + 搜索过滤
+  // 排序 + 隐藏文件过滤 + 搜索过滤
   const visibleEntries = useMemo(() => {
     if (!active) return []
     let list = active.entries
+    if (!showHidden) list = list.filter((e) => !e.isHidden)
     const q = active.search.trim().toLowerCase()
     if (q) list = list.filter((e) => e.name.toLowerCase().includes(q))
     return sortEntries(list, active.sortField, active.sortDirection)
-  }, [active])
+  }, [active, showHidden])
 
   const selectedEntries = useMemo(() => {
     if (!active) return []

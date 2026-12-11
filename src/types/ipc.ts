@@ -1,6 +1,6 @@
 /** 主进程与渲染进程共享的 IPC 类型定义。禁止在渲染进程直接 import Node 模块。 */
 
-import type { PinnedTab, PinnedTabsFile } from './models'
+import type { PinnedTab, PinnedTabsFile, ToolboxFile } from './models'
 
 /** 统一响应包络：所有 IPC handler 必须返回该结构 */
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
@@ -71,6 +71,30 @@ export interface PinnedAddResult {
   duplicated: boolean
 }
 
+/** 批量重命名单条结果 */
+export interface RenameItemResult {
+  /** 成功时为新路径，失败时为原路径 */
+  path: string
+  oldName: string
+  newName: string
+  ok: boolean
+  /** 名称未变化（配置未命中） */
+  unchanged: boolean
+  reason?: string
+}
+
+/** 批量重命名整体结果 */
+export interface BatchRenameResult {
+  /** 全部成功才为 true */
+  ok: boolean
+  renamed: number
+  results: RenameItemResult[]
+  failed: { path: string; reason: string }[]
+}
+
+/** 工具箱状态 */
+export type ToolboxState = ToolboxFile
+
 /** preload 暴露到 window.aura 的 API 形状 */
 export interface AuraApi {
   app: {
@@ -124,5 +148,16 @@ export interface AuraApi {
     }) => Promise<IpcResult<OperationResult>>
     /** 写入系统剪贴板 */
     copyToClipboard: (payload: { dataUrl: string; format: 'png' | 'jpg' }) => Promise<IpcResult<OperationResult>>
+  }
+  toolbox: {
+    read: () => Promise<IpcResult<ToolboxState>>
+    /** 设置某工具开关，返回最新状态 */
+    setEnabled: (payload: { id: string; enabled: boolean }) => Promise<IpcResult<ToolboxState>>
+  }
+  batchRename: {
+    execute: (payload: {
+      paths: string[]
+      options: import('./models').RenameOptions
+    }) => Promise<IpcResult<BatchRenameResult>>
   }
 }

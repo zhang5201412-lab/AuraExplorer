@@ -30,13 +30,21 @@ import ConfirmDialog, { type ConfirmState } from './components/ConfirmDialog'
 import ToastStack from './components/ToastStack'
 import PinDialog, { type PinDialogState } from './components/PinDialog'
 import CollageDialog, { pickCollageImages } from './features/collage/CollageDialog'
+import ToolboxPanel from './features/toolbox/ToolboxPanel'
+import BatchRenameDialog from './features/toolbox/BatchRenameDialog'
+import { type ToolDef, type ToolRunContext } from './features/toolbox/tool-registry'
+import { useToolbox } from './features/toolbox/useToolbox'
 
 /**
  * 应用壳（M3）：Win11 Fluent 布局 + 自定义常驻文件夹标签
  * 标题栏(常驻标签 | 临时标签页) / 导航栏 / 工具栏 / [左侧栏 + 文件区] / 状态栏
  */
 export default function App() {
-  const browser = useBrowser()
+  /** 隐藏文件显示开关（持久化在工具箱设置里） */
+  const [showHidden, setShowHidden] = useState(false)
+  const toolbox = useToolbox()
+
+  const browser = useBrowser(showHidden)
   const actions = useFileActions()
 
   const [knownFolders, setKnownFolders] = useState<KnownFolder[]>([])
@@ -46,6 +54,10 @@ export default function App() {
   const [pinDialog, setPinDialog] = useState<PinDialogState | null>(null)
   /** 拼图弹窗开关 */
   const [collageOpen, setCollageOpen] = useState(false)
+  /** 批量重命名弹窗 */
+  const [renameOpen, setRenameOpen] = useState(false)
+  /** 工具箱抽屉 */
+  const [toolboxOpen, setToolboxOpen] = useState(false)
   /** 拖拽排序状态 */
   const [pinDragId, setPinDragId] = useState<string | null>(null)
   const [pinDragOverId, setPinDragOverId] = useState<string | null>(null)
@@ -291,7 +303,53 @@ export default function App() {
     setCollageOpen(true)
   }, [active.path, collageImages.length, actions])
 
-  /** 拖拽排序 */
+  /** 打开批量重命名：未选中文件时给出明确提示 */
+  const openBatchRename = useCallback(() => {
+    if (!active.path) {
+      actions.toast('error', '请先打开一个文件夹')
+      return
+    }
+    const files = selectedEntries.filter((e) => !e.isDirectory)
+    if (files.length === 0) {
+      actions.toast('info', '请先在文件列表中选择要重命名的文件（可按住 Ctrl 多选）')
+      return
+    }
+    setRenameOpen(true)
+  }, [active.path, selectedEntries, actions])
+
+  /** 工具执行上下文：注册表里的 run 只依赖这个对象 */
+  const toolContext: ToolRunContext = useMemo(
+    () => ({
+      currentDir: active.path,
+      selected: selectedEntries.map((e) => ({ path: e.path, name: e.name, isDirectory: e.isDirectory })),
+      allEntries: active.entries.map((e) => ({
+        path: e.path,
+        name: e.name,
+        isDirectory: e.isDirectory,
+        ext: e.ext,
+      })),
+      openCollage,
+      openBatchRename,
+      setShowHidden,
+      showHidden,
+      toast: actions.toast,
+    }),
+    [active.path, active.entries, selectedEntries, openCollage, openBatchRename, showHidden, actions.toast],
+  )
+
+  /** 执行某个已注册工具 */
+  const runTool = useCallback(
+    (tool: ToolDef) => {
+      if (!toolbox.isEnabled(tool.id)) {
+        actions.toast('info', `「${tool.name}」已在工具箱中关闭，请先启用`)
+        return
+      }
+      tool.run(toolContext)
+    },
+    [toolbox, actions, toolContext],
+  )
+
+  /** 拖动排序 */
   const onPinDragStart = useCallback((e: React.DragEvent, tab: PinnedTab) => {
     setPinDragId(tab.id)
     e.dataTransfer.effectAllowed = 'move'
@@ -608,6 +666,18 @@ export default function App() {
         onViewMode={browser.setViewMode}
         collageImageCount={collageImages.length}
         onCollage={openCollage}
+        showCollageEntry={toolbox.isEnabled('collage')}
+        showRenameEntry={toolbox.isEnabled('batchRename')}
+        showHidden={showHidden}
+        onBatchRename={openBatchRename}
+        onToggleHidden={() =>
+          setShowHidden((v) => {
+            const next = !v
+            actions.toast('info', next ? '已显示隐藏文件' : '已隐藏系统文件')
+            return next
+          })
+        }
+        onOpenToolbox={() => setToolboxOpen(true)}
       />
 
       <div className="flex min-h-0 flex-1">
@@ -616,6 +686,7 @@ export default function App() {
           drives={drives}
           currentPath={active.path}
           onNavigate={(p) => void browser.navigate(p)}
+          onOpenToolbox={() => setToolboxOpen(true)}
         />
 
         <main className="flex min-w-0 flex-1 flex-col bg-white">
@@ -665,6 +736,30 @@ export default function App() {
           toast={actions.toast}
         />
       )}
+      {renameOpen && (
+        <BatchRenameDialog
+          files={selectedEntries.filter((e) => !e.isDirectory)}
+          existingNames={active.entries.map((e) => e.name)}
+          onClose={() => setRenameOpen(false)}
+          onDone={() => void browser.reload()}
+          toast={actions.toast}
+        />
+      )}
+      <ToolboxPanel
+        open={toolboxOpen}
+        isEnabled={toolbox.isEnabled}
+        onToggle={(id, enabled) => {
+          void toolbox.setEnabled(id, enabled).then((ok) => {
+            if (ok) actions.toast('success', enabled ? '已启用该工具' : '已关闭该工具')
+            else actions.toast('error', '保存开关失败')
+          })
+        }}
+        onRun={(tool) => {
+          setToolboxOpen(false)
+          runTool(tool)
+        }}
+        onClose={() => setToolboxOpen(false)}
+      />
       <ToastStack toasts={actions.toasts} onDismiss={actions.dismissToast} />
     </div>
   )

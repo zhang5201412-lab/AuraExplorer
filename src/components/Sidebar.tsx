@@ -1,4 +1,4 @@
-import { Monitor, Download, FileText, Image as ImageIcon, HardDrive, Laptop, Star } from 'lucide-react'
+import { Monitor, Download, FileText, Image as ImageIcon, HardDrive, Laptop, Wrench } from 'lucide-react'
 import type { DriveInfo, KnownFolder } from '../types/ipc'
 import { formatSize } from '../lib/format'
 
@@ -7,6 +7,7 @@ interface Props {
   drives: DriveInfo[]
   currentPath: string
   onNavigate: (path: string) => void
+  onOpenToolbox: () => void
 }
 
 const FOLDER_ICONS: Record<string, React.ReactNode> = {
@@ -17,7 +18,7 @@ const FOLDER_ICONS: Record<string, React.ReactNode> = {
 }
 
 /** 左侧导航栏：常用位置 + 此电脑（动态盘符 + 容量条） */
-export function Sidebar({ knownFolders, drives, currentPath, onNavigate }: Props) {
+export function Sidebar({ knownFolders, drives, currentPath, onNavigate, onOpenToolbox }: Props) {
   const isThisPC = !currentPath
 
   return (
@@ -95,15 +96,15 @@ export function Sidebar({ knownFolders, drives, currentPath, onNavigate }: Props
         </Section>
       </div>
 
-      {/* 底部工具箱占位，保持视觉完整 */}
-      <div className="border-t border-aura-border px-3 py-2">
+      {/* 底部工具箱入口 */}
+      <div className="border-t border-aura-border px-2 py-2">
         <button
           type="button"
-          disabled
-          className="flex h-7 w-full cursor-default items-center gap-2 rounded-fluent px-1.5 text-[11.5px] text-aura-text-3/70"
+          onClick={onOpenToolbox}
+          className="flex h-7 w-full items-center gap-2 rounded-fluent px-1.5 text-[11.5px] text-aura-text-2 fluent-transition hover:bg-aura-hover hover:text-aura-accent"
         >
-          <Star size={13} />
-          <span>工具箱（M5）</span>
+          <Wrench size={13} />
+          <span>效率工具箱</span>
         </button>
       </div>
     </aside>

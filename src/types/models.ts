@@ -111,5 +111,53 @@ export const COLLAGE_MAX_SIDE = 8192
 /** 工具箱开关文件 */
 export interface ToolboxFile {
   version: number
+  updatedAt: string
+  /** 已关闭的工具 id 列表（默认全开，只记录关闭项，新增工具自动继承"开启"） */
   disabled: string[]
+}
+
+export const TOOLBOX_FILE_VERSION = 1
+
+/** 批量重命名模式 */
+export type RenameMode = 'affix' | 'replace' | 'sequence'
+
+/** 批量重命名配置 */
+export interface RenameOptions {
+  mode: RenameMode
+  /** affix：前缀 / 后缀文本 */
+  prefix: string
+  suffix: string
+  /** replace：查找与替换 */
+  find: string
+  replaceWith: string
+  /** sequence：基础名与起始序号、位数 */
+  baseName: string
+  startAt: number
+  padding: number
+}
+
+export const DEFAULT_RENAME_OPTIONS: RenameOptions = {
+  mode: 'affix',
+  prefix: '',
+  suffix: '',
+  find: '',
+  replaceWith: '',
+  baseName: '文件',
+  startAt: 1,
+  padding: 2,
+}
+
+/** 单条重命名预览项 */
+export interface RenamePreviewItem {
+  path: string
+  oldName: string
+  newName: string
+  /** 原名与新名相同 */
+  unchanged: boolean
+  /** 新名与已有文件或本批次其它项冲突 */
+  conflict: boolean
+  /** 冲突原因说明 */
+  conflictReason?: string
+  /** 非法文件名（含 Windows 禁用字符等） */
+  invalid: boolean
 }

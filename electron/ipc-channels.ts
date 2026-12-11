@@ -45,6 +45,13 @@ export const IPC = {
     saveAs: 'collage:saveAs',
     copyToClipboard: 'collage:copyToClipboard',
   },
+  toolbox: {
+    read: 'toolbox:read',
+    setEnabled: 'toolbox:setEnabled',
+  },
+  batchRename: {
+    execute: 'batchRename:execute',
+  },
 } as const
 
 /** store 允许的 key 白名单，防止路径穿越 */

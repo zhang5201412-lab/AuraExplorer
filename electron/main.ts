@@ -5,14 +5,30 @@ import { registerCollageHandlers } from './ipc-main/collage-handlers'
 import { registerFsHandlers } from './ipc-main/fs-handlers'
 import { registerPinnedHandlers } from './ipc-main/pinned-handlers'
 import { registerStoreHandlers } from './ipc-main/store-handlers'
+import { registerToolboxHandlers } from './ipc-main/toolbox-handlers'
 import { registerFileSchemePrivileged, registerFileProtocol } from './services/file-protocol'
 
 /** 开发模式下由 scripts/dev.mjs 注入 Vite dev server 地址 */
 const DEV_SERVER_URL = process.env.AURA_DEV_SERVER_URL
 const isDev = !!DEV_SERVER_URL
 
+// 启动追踪（仅 AURA_TRACE=1 时写文件）：打包版无控制台，用于诊断启动失败
+const TRACE_FILE = process.env.AURA_TRACE
+function trace(msg: string): void {
+  if (!TRACE_FILE) return
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require('node:fs') as typeof import('node:fs')
+    fs.appendFileSync(TRACE_FILE, `${new Date().toISOString()} ${msg}\n`)
+  } catch {
+    /* 追踪失败不影响主流程 */
+  }
+}
+trace(`boot start dev=${isDev} version=${app.getVersion()} exe=${process.execPath}`)
+
 // 自定义图片协议必须早于 app ready 注册为特权 scheme
 registerFileSchemePrivileged()
+trace('scheme registered')
 
 /**
  * GPU 兜底策略
@@ -139,7 +155,9 @@ function createMainWindow(): void {
 
 // 单实例锁：避免重复启动多个窗口
 const gotLock = app.requestSingleInstanceLock()
+trace(`singleInstanceLock=${gotLock}`)
 if (!gotLock) {
+  trace('no lock → quit')
   app.quit()
 } else {
   app.on('second-instance', () => {
@@ -150,13 +168,17 @@ if (!gotLock) {
   })
 
   void app.whenReady().then(() => {
+    trace('app ready')
     registerFileProtocol()
     registerAppHandlers(app.getVersion())
     registerFsHandlers()
     registerStoreHandlers()
     registerPinnedHandlers()
     registerCollageHandlers()
+    registerToolboxHandlers()
+    trace('handlers registered')
     createMainWindow()
+    trace('window created')
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow()

@@ -11,7 +11,124 @@
 
 ### 计划中
 
-- M5：效率工具箱（工具注册表、开关持久化）+ NSIS 打包发布 v1.0.0。
+- 无待办里程碑。后续演进方向见 `TASKS.md`「下一步行动」。
+
+---
+
+## [1.0.0] - 2026-12-11 🎉
+
+**首个正式版发布**。M1~M5 全部里程碑完成，产出可双击运行的 Windows 成品。
+
+### 新增 Added
+
+#### 核心亮点 3：内置「效率工具箱」模块化框架
+- **注册表架构** `ToolDef` Registry：`src/features/toolbox/tool-registry.ts` 的 `TOOL_REGISTRY` 数组即全部工具清单。
+  每个工具声明 `id / name / description / icon / tag / hasToolbarEntry / run(ctx)`。
+  **新增工具只需新建一个模块 + 数组追加一项，工具箱主界面、App、Toolbar 全部零改动**（PRD D-1 / D-4 验收达成）。
+- **工具箱抽屉**：工具栏右侧「工具箱」按钮 + 侧栏底部「效率工具箱」双入口，右侧滑出 Win11 风格抽屉。
+  按「媒体 / 文件 / 视图」分组，每个工具一张卡片，含图标、名称、说明、「工具栏」角标、立即使用按钮与开关。
+- **开关持久化**：`<userData>/toolbox-settings.json`，原子写入（`.tmp` → rename）+ 损坏降级（备份 `.bak`）。
+  **只记录已关闭的 `disabled[]`**，新增工具默认开启，后续加工具无需迁移配置。
+- **扩展占位卡片**：「更多工具开发中」，并在卡片内标注扩展方式（在 `tool-registry.ts` 追加一项）。
+- **内置 3 个工具**：
+  | id | 名称 | 能力 |
+  | --- | --- | --- |
+  | `collage` | 一键图片拼图 | 复用 M4 能力；开关关闭后主工具栏快捷入口同步隐藏 |
+  | `batchRename` | 批量重命名 | 前缀后缀 / 查找替换 / 按序号命名，实时对比预览 |
+  | `showHidden` | 显示隐藏文件 | 一键切换，状态持久化 |
+
+#### 批量重命名（M5 核心工具）
+- **三种模式**：添加前缀·后缀、查找并替换、按序号重命名（如 `照片_01.jpg`，可配基础名/起始序号/位数）。
+- **实时新旧对比预览**：表格三列「原名称 → 新名称 → 状态」，逐条显示「待改名 / 不变 / 已避让 / 非法名」。
+- **预览即结果**：预览用与主进程 `uniqueTarget` 完全一致的算法模拟最终文件名，
+  **预览看到什么，执行后磁盘上就是什么**（含 `(1)(2)` 序号）。
+- **扩展名永不修改**：只变换主文件名，`.docx` / `.txt` / `.png` 原样保留；`.env` 这类以点开头的视为无扩展名。
+- **冲突绝不覆盖**：目标名被占用时自动追加 `(1)(2)…`；`uniqueTarget` 排除"自己原名"，避免未变的文件被误加序号。
+- **全量预检**：存在性 / 是否目录 / Windows 非法字符 `< > : " / \ | ? *` / 系统保留名（CON/PRN/AUX…）/ 长度，
+  任一条失败**整批拒绝执行**，不产生半成品。
+- 未选中文件时只 Toast 提示「请先在文件列表中选择要重命名的文件（可按住 Ctrl 多选）」，不打开空弹窗。
+
+#### 显示隐藏文件
+- 主进程 `fs:readDir` 双重判定：`name.startsWith('.')`（Unix 习惯）**或** Windows 真实 `FILE_ATTRIBUTE_HIDDEN`
+  （用 `attrib` 单次调用读取属性位，失败安全回退）。
+- 工具栏「隐藏项 / 显示隐藏项」按钮一键切换，状态由工具箱开关持久化。
+- `useBrowser(showHidden)` 在内存中过滤，不重新读盘。
+
+#### 应用图标与打包发布
+- **应用图标**：`build/icon.ico`（16/24/32/48/64/128/256 七尺寸）+ `build/icon.png`，
+  极光蓝渐变圆角方块 + 白色文件夹标识，4× 超采样抗锯齿，Win11 视觉。
+- **electron-builder 配置**（`package.json` `build` 字段）：
+  | target | 产物 | 说明 |
+  | --- | --- | --- |
+  | `nsis` | `AuraExplorer-1.0.0-setup.exe` (81 MB) | 可选安装目录、建桌面/开始菜单图标、可卸载 |
+  | `portable` | `AuraExplorer-1.0.0-portable.exe` (80 MB) | 免安装绿色版，双击即用 |
+  | `--dir` | `release/win-unpacked/AuraExplorer.exe` | 解包目录，可直接运行 |
+- 版本号提升至 `1.0.0`，`appId: com.auraexplorer.app`，`productName: AuraExplorer`。
+- 打包过程使用 electron-builder 缓存镜像，Electron 二进制 115 MB 下载耗时 22 秒。
+
+#### 启动诊断
+- 主进程新增 `AURA_TRACE=<file>` 追踪：打包版是无控制台的 GUI 进程，启动异常时无任何输出。
+  该开关把 `boot start / scheme registered / singleInstanceLock / app ready / handlers registered / window created`
+  逐行写入文件，本次即靠它确认打包版真实启动成功。
+
+### 变更 Changed
+- `package.json`：`version` 0.4.0 → **1.0.0**；`author` 改为对象形式（NSIS 需要）；新增 `build` 完整配置。
+- `dist` 脚本明确 `--win`；新增 `portable` target。
+- `Sidebar` 底部占位「工具箱（M5）」改为真实「效率工具箱」入口（可点击打开抽屉）。
+- `fs:readDir` 的 `isHidden` 由「仅点开头」升级为「点开头 + Windows 隐藏属性」。
+- `useBrowser` 签名新增 `showHidden` 参数，`visibleEntries` 增加隐藏项过滤。
+
+### 修复 Fixed
+- BUG-011：批量重命名把未变更的文件误加 `(1)` 序号（`uniqueTarget` 把文件自己当成冲突）。
+- BUG-012：批量重命名预览与实际执行结果不一致（预览只标「自动避让」而不显示最终名）。
+- BUG-013：打包版 exe 启动即退出（环境残留 `ELECTRON_RUN_AS_NODE=1` 使其只当 Node 运行）。
+
+### 安全 Security
+- **零原生依赖**：全项目 15 个依赖全部纯 JS，无 `sharp` / `node-canvas` / `jimp` / `sqlite3` / `node-gyp` 系。
+- 渲染进程仍 `contextIsolation: true` / `nodeIntegration: false`，所有能力经 preload 白名单。
+- 批量重命名全部在主进程执行，渲染进程只传路径与配置；主进程做存在性、类型、非法字符、保留名全量预检。
+- 重命名只 `fs.renameSync`（同一分区内的元数据操作），**不涉及任何删除**。
+- 工具箱配置与常驻标签配置均为原子写入 + 损坏降级，坏文件不会导致应用无法启动。
+
+### 验证 Verified
+
+**双份 TypeScript 类型检查通过，生产构建通过（JS 251.9 KB / CSS 26.2 KB）。**
+
+**v1.0.0 全量回归（M2~M5 一站式自动化实测）**
+
+| 里程碑 | 验收项 | 结果 |
+| --- | --- | --- |
+| M2 | 面包屑导航 | ✅ `此电脑 / H: / 桌面` |
+| M2 | 真实目录读取 | ✅ 61 个项目 / 1.2 GB |
+| M2 | 排序菜单 | ✅ 四字段 + 升降序 |
+| M2 | 列表 / 大图标切换 | ✅ 网格卡片正常渲染 |
+| M2 | 隐藏文件过滤 | ✅ 61 项 → 108 项（+47 隐藏项） |
+| M2 | **回收站删除** | ✅ 二次确认「确认删除」→「已移至回收站（2 项）」，目录清空 |
+| M3 | 钉住当前目录 | ✅ 按钮「固定/pressed=false」→「已固定/pressed=true」 |
+| M3 | 标签落盘 | ✅ `回归-桌面:purple` |
+| M3 | 顶部标签渲染 | ✅ 标题栏显示「AuraExplorer 回归测试标签 桌面」 |
+| M3 | **点击标签跳转** | ✅ 从 `Documents` 秒跳回 `H:\桌面` |
+| M4 | 拼图入口 | ✅「一键拼图 4」徽标 |
+| M4 | 拼图弹窗与画布 | ✅ 888×972，`toDataURL` 成功（无跨源污染） |
+| M5 | 工具箱抽屉 | ✅ 3 个工具 + 占位卡片 |
+| M5 | 开关持久化 | ✅ 关闭拼图 → 入口消失；重启后仍隐藏；重新启用恢复 |
+| M5 | **批量重命名** | ✅ 前缀模式 `草稿A.docx → 终稿_草稿A.docx`，磁盘真实改名，扩展名保留 |
+| M5 | 序号模式 | ✅ `报告初稿.docx → 照片_01.docx` 等三例，扩展名全部保留 |
+| M5 | 冲突避让 | ✅ `b.txt → a (1).txt`，预览与执行完全一致 |
+| 全局 | 控制台报错 | ✅ **零报错**（`AURA_DIAG=1` 抓取 console + 失败请求） |
+
+**打包产物启动验证（真实 exe，非 dev 模式）**
+
+```
+[trace] boot start dev=false version=1.0.0 exe=...\release\win-unpacked\AuraExplorer.exe
+[trace] scheme registered
+[trace] singleInstanceLock=true
+[trace] app ready
+[trace] handlers registered
+[trace] window created
+[capture] 截图已保存 1180x760
+```
+截图确认：常驻标签区、导航栏、工具栏四入口（一键拼图 / 批量重命名 / 隐藏项 / 工具箱）、真实文件列表、盘符容量条、状态栏全部正常渲染。
 
 ---
 
@@ -279,6 +396,7 @@
 
 | 版本 | 日期 | 里程碑 | 摘要 |
 | --- | --- | --- | --- |
+| **1.0.0** | **2026-12-11** | **M5** | **首个正式版：效率工具箱（注册表架构 + 批量重命名 + 隐藏文件）+ 应用图标 + NSIS/便携版打包** |
 | 0.4.0 | 2026-12-11 | M4 | 一键图片拼图（Canvas 2D、实时预览、三路导出、36 张/40MP 防爆保护） |
 | 0.3.0 | 2026-12-10 | M3 | 自定义常驻文件夹标签（双入口钉住、6 色标记、拖拽排序、失效容错、原子持久化） |
 | 0.2.0 | 2026-12-10 | M2 | Win11 Fluent 界面 + 核心本地文件管理（多标签/面包屑/双视图/增删改查/回收站） |

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v0.4.0 |
+| 文档版本 | v1.0.0 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -103,12 +103,15 @@ AuraExplorer/
 │  │  ├─ store-handlers.ts
 │  │  ├─ pinned-handlers.ts   # 常驻标签 IPC
 │  │  ├─ collage-handlers.ts  # 拼图导出 IPC
+│  │  ├─ toolbox-handlers.ts  # 工具箱开关 + 批量重命名
 │  │  └─ app-handlers.ts
 │  └─ services/
 │     ├─ fs-service.ts
 │     ├─ store-service.ts
 │     ├─ pinned-tabs-service.ts  # 原子写入 + 损坏降级
 │     ├─ collage-service.ts      # dataURL → 落盘/剪贴板
+│     ├─ toolbox-service.ts      # 工具箱开关持久化
+│     ├─ batch-rename-service.ts # 批量重命名（扩展名保护 + 冲突避让）
 │     └─ file-protocol.ts     # aura-file:// 缩略图协议
 ├─ src/
 │  ├─ main.tsx                # React 挂载
@@ -144,7 +147,13 @@ AuraExplorer/
 │     ├─ collage/             # M4 一键图片拼图
 │     │  ├─ collage-renderer.ts   # 布局 + Canvas 绘制（纯函数）
 │     │  └─ CollageDialog.tsx     # 拼图弹窗
-│     └─ toolbox/             # M5
+│     └─ toolbox/             # M5 效率工具箱
+│        ├─ tool-registry.ts      # ★ 工具注册表（新增工具只改这里）
+│        ├─ useToolbox.ts         # 开关状态 + 持久化
+│        ├─ ToolboxPanel.tsx      # 抽屉主界面（注册表驱动）
+│        └─ BatchRenameDialog.tsx # 批量重命名（实时对比预览）
+├─ build/                     # 打包资源（icon.ico / icon.png）
+└─ release/                   # 打包产物（git 忽略）
 ├─ scripts/
 │  ├─ dev.mjs                 # 开发模式编排（vite + esbuild watch + electron）
 │  └─ build-electron.mjs      # 主进程/preload 构建脚本
@@ -338,6 +347,129 @@ type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: s
 Canvas 调用 `toDataURL()` 时若包含跨源图片会抛 `SecurityError`。
 本项目 `aura-file:` 已注册为 `standard: true, secure: true` 特权 scheme，
 与渲染进程同源，实测 `toDataURL()` 正常（详见 `BUGS.md` BUG-007 的协议演进）。
+
+### 4.7 工具箱与批量重命名域 `toolbox:*` / `batchRename:*`（M5 新增）
+
+存储路径：`<userData>/toolbox-settings.json`
+
+| 通道 | 入参 | 出参 | 说明 |
+| --- | --- | --- | --- |
+| `toolbox:read` | — | `IpcResult<ToolboxFile>` | 读取工具箱开关 |
+| `toolbox:setEnabled` | `{ id, enabled }` | `IpcResult<ToolboxFile>` | 开关某工具，返回最新状态 |
+| `batchRename:execute` | `{ paths, options }` | `IpcResult<BatchRenameResult>` | 批量重命名 |
+
+**配置只存关闭项（关键设计）**
+
+```json
+{ "version": 1, "updatedAt": "...", "disabled": ["collage"] }
+```
+
+只记录 `disabled[]` 意味着 **新增工具默认开启**，后续加工具无需修改或迁移配置文件；
+也不会出现"配置里没有这个 id 所以要当作关闭"的歧义。
+
+**批量重命名执行流程（主进程）**
+
+```
+校验入参
+  → 预检每一条：存在性 / 是否目录 / 生成新主名 / 非法字符 / 保留名
+      ↳ 任一条失败 → 整批 throw，不产生半成品
+  → 逐条执行 renameSync：
+       uniqueTarget(dir, base, ext, taken, selfPath)
+         ├─ 目标 === 自己原名        → 直接放行（不追加序号）
+         ├─ taken 已占用             → 追加 (1)(2)…
+         └─ fs.existsSync 命中       → 追加 (1)(2)…
+  → 汇总 results + failed 返回
+```
+
+**`uniqueTarget` 的 `selfPath` 是必需参数**（BUG-011）：不传会把文件自己的路径判为冲突，
+导致未变更的文件被误加 `(1)`。
+
+**扩展名保护**：`splitName()` 用 `lastIndexOf('.')` 且 `dot > 0` 判断，
+`.env` / `.gitignore` 这类以点开头的文件视为**无扩展名**，不会被误拆。
+
+**渲染进程预览必须与主进程同算法**（BUG-012）：
+`BatchRenameDialog` 引入 `existingNames`（目录全部文件名）并在本地复用同一套
+`uniqueTarget` 规则算出**最终文件名**直接展示，保证「预览即结果」。
+
+### 4.8 工具箱注册表架构（M5 核心）
+
+文件：`src/features/toolbox/tool-registry.ts`
+
+```ts
+export interface ToolDef {
+  id: string                 // 持久化开关的键，禁止修改
+  name: string
+  description: string
+  icon: ReactNode
+  tag: '媒体' | '文件' | '视图'
+  hasToolbarEntry: boolean   // 关闭开关时是否同步隐藏工具栏快捷入口
+  run: (ctx: ToolRunContext) => void
+}
+export const TOOL_REGISTRY: ToolDef[] = [ /* 新增工具只在这里加一行 */ ]
+```
+
+**扩展方式**（PRD D-1 / D-4 验收）
+
+1. 新建 `src/features/toolbox/my-tool.tsx`（如需弹窗）；
+2. 在 `TOOL_REGISTRY` 追加一项；
+3. **工具箱主界面 `ToolboxPanel`、`App`、`Toolbar` 零改动**。
+
+`ToolRunContext` 由 `App` 通过 `useMemo` 组装，注入当前目录、选中项、全部条目、
+打开各弹窗的回调与 `toast`。工具实现只依赖该上下文，不直接访问组件状态。
+
+**内置工具**
+
+| id | tag | 工具栏入口 | 实现 |
+| --- | --- | --- | --- |
+| `collage` | 媒体 | 是 | 复用 M4 `CollageDialog` |
+| `batchRename` | 文件 | 是 | `BatchRenameDialog` |
+| `showHidden` | 视图 | 是 | 切换 `useBrowser(showHidden)` |
+
+**隐藏文件判定（主进程 `fs:readDir`）**
+
+```ts
+isHidden: dirent.name.startsWith('.') || isWindowsHidden(fullPath)
+```
+
+`isWindowsHidden` 用 `attrib <path>` 单次调用读取 `FILE_ATTRIBUTE_HIDDEN` 位，
+非 Windows 或调用异常时返回 `false` 安全回退。
+
+---
+
+## 5. 打包与发布（M5）
+
+| 项 | 配置 |
+| --- | --- |
+| 构建工具 | `electron-builder` 25.1.8 |
+| appId / productName | `com.auraexplorer.app` / `AuraExplorer` |
+| 应用图标 | `build/icon.ico`（7 尺寸）+ `build/icon.png` |
+| targets | `nsis`（安装包）+ `portable`（免安装） |
+| 产物目录 | `release/` |
+
+| 产物 | 路径 |
+| --- | --- |
+| 便携版 | `release/AuraExplorer-1.0.0-portable.exe` |
+| 安装包 | `release/AuraExplorer-1.0.0-setup.exe` |
+| 解包目录 | `release/win-unpacked/AuraExplorer.exe` |
+
+**零原生依赖**：electron-builder 直接复用 Electron 官方预编译产物，无 node-gyp 环节；
+全项目 15 个依赖均为纯 JS。
+
+**启动诊断 `AURA_TRACE`**
+
+打包版是 GUI 子系统进程，无控制台输出，启动异常时完全静默（见 BUG-013）。
+主进程提供 `AURA_TRACE=<file>` 环境变量，逐行追加：
+
+```
+boot start dev=false version=1.0.0 exe=...
+scheme registered
+singleInstanceLock=true
+app ready
+handlers registered
+window created
+```
+
+用于验证打包产物是否真的跑起来了，生产运行不受影响。
 
 ---
 

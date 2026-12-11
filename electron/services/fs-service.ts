@@ -1,7 +1,29 @@
 import { app, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import type { DriveInfo, FileEntry, KnownFolder, OperationResult, PathInfo } from '../../src/types/ipc'
+
+/**
+ * 判断 Windows 真实隐藏属性（FILE_ATTRIBUTE_HIDDEN）。
+ * Windows 上 Node 没有原生 API 读取属性位，这里用 `attrib` 单次调用；
+ * 非 Windows 或调用失败时返回 false，由「点开头」规则兜底。
+ */
+function isWindowsHidden(fullPath: string): boolean {
+  if (process.platform !== 'win32') return false
+  try {
+    // attrib 输出形如 "A    H     D:\path\file"，H 位代表隐藏
+    const out = execFileSync('attrib', [fullPath], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 1500,
+    })
+    const flags = out.slice(0, 20)
+    return /(^|[A-Z\s])H([A-Z\s]|$)/.test(flags)
+  } catch {
+    return false
+  }
+}
 
 /** 支持的图片扩展名（拼图引擎使用） */
 export const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'bmp']
@@ -110,8 +132,8 @@ export function readDir(dirPath: string): FileEntry[] {
         size: isDirectory ? 0 : st.size,
         modifiedAt: st.mtimeMs,
         ext: isDirectory ? '' : rawExt.replace('.', '').toLowerCase(),
-        // MVP 简化：仅以点开头的条目视为隐藏
-        isHidden: dirent.name.startsWith('.'),
+        // 双重判定：点开头（Unix 习惯）或 Windows 真实隐藏属性
+        isHidden: dirent.name.startsWith('.') || isWindowsHidden(fullPath),
       })
     } catch {
       // 单个条目无权限（如系统文件）时跳过，不影响整个目录

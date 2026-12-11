@@ -1,9 +1,12 @@
 {
   "name": "auraexplorer",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "AuraExplorer（极光资源管理器）- 颜值与效率拉满的下一代桌面资源管理器",
-  "author": "zhang5201412-lab",
+  "author": {
+    "name": "zhang5201412-lab",
+    "email": "zhang5201412@users.noreply.github.com"
+  },
   "license": "MIT",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -14,7 +17,7 @@
     "preview": "npm run build && electron .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json",
     "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder"
+    "dist": "npm run build && electron-builder --win"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",
@@ -38,21 +41,46 @@
   "build": {
     "appId": "com.auraexplorer.app",
     "productName": "AuraExplorer",
+    "copyright": "Copyright © 2026 zhang5201412-lab",
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "build/icon.ico",
+      "build/icon.png"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AuraExplorer",
+      "artifactName": "AuraExplorer-${version}-setup.${ext}",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "AuraExplorer-${version}-portable.${ext}"
     }
   }
 }

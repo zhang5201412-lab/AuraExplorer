@@ -49,6 +49,13 @@ const api: AuraApi = {
     saveAs: (payload) => ipcRenderer.invoke(IPC.collage.saveAs, payload),
     copyToClipboard: (payload) => ipcRenderer.invoke(IPC.collage.copyToClipboard, payload),
   },
+  toolbox: {
+    read: () => ipcRenderer.invoke(IPC.toolbox.read),
+    setEnabled: (payload) => ipcRenderer.invoke(IPC.toolbox.setEnabled, payload),
+  },
+  batchRename: {
+    execute: (payload) => ipcRenderer.invoke(IPC.batchRename.execute, payload),
+  },
 }
 
 contextBridge.exposeInMainWorld('aura', api)
