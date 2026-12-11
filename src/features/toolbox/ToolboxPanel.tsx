@@ -1,4 +1,4 @@
-import { Images, Palette, Eye, EyeOff, Plus } from 'lucide-react'
+import { Images, Palette, Eye, EyeOff, Wand2 } from 'lucide-react'
 import type { ToolDef } from './tool-registry'
 import { TOOL_REGISTRY } from './tool-registry'
 
@@ -6,9 +6,10 @@ const ICONS: Record<string, React.ReactNode> = {
   collage: <Images size={17} strokeWidth={1.9} />,
   batchRename: <Palette size={17} strokeWidth={1.9} />,
   showHidden: <Eye size={17} strokeWidth={1.9} />,
+  imageReplace: <Wand2 size={17} strokeWidth={1.9} />,
 }
 
-const TAG_ORDER: ToolDef['tag'][] = ['媒体', '文件', '视图']
+const TAG_ORDER: ToolDef['tag'][] = ['媒体', '文件', '原生', '视图']
 
 interface Props {
   open: boolean
@@ -141,16 +142,6 @@ export function ToolboxPanel({ open, isEnabled, onToggle, onRun, onClose }: Prop
             )
           })}
 
-          {/* 预留扩展入口（PRD D-4） */}
-          <div className="rounded-fluent-lg border border-dashed border-aura-border px-3 py-3 text-center">
-            <div className="mb-1 flex justify-center text-aura-text-3/60">
-              <Plus size={16} />
-            </div>
-            <p className="text-[11.5px] text-aura-text-3">更多工具开发中</p>
-            <p className="mt-0.5 text-[10px] leading-snug text-aura-text-3/70">
-              新增工具只需在 <code className="rounded bg-aura-bg px-1">tool-registry.ts</code> 追加一项
-            </p>
-          </div>
         </div>
 
         {/* 底部状态 */}

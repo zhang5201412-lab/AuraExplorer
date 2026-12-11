@@ -20,7 +20,7 @@ export interface ToolDef {
   /** 图标（统一 lucide-react 组件） */
   icon: ReactNode
   /** 分类标签，用于抽屉分组 */
-  tag: '媒体' | '文件' | '视图'
+  tag: '媒体' | '文件' | '视图' | '原生'
   /**
    * 主工具栏快捷入口的隐藏条件：
    *  true → 该工具在工具栏有快捷按钮，开关关闭时同步隐藏
@@ -46,6 +46,8 @@ export interface ToolRunContext {
   openCollage: () => void
   /** 打开批量重命名弹窗 */
   openBatchRename: () => void
+  /** 拉起内置原生工具「净图替换」（传入当前目录） */
+  launchImageReplace: (folderPath: string) => Promise<{ ok: boolean; error?: string }>
   /** 设置隐藏文件显示 */
   setShowHidden: (v: boolean) => void
   /** 当前隐藏文件显示状态 */
@@ -108,6 +110,21 @@ export const TOOL_REGISTRY: ToolDef[] = [
       const next = !ctx.showHidden
       ctx.setShowHidden(next)
       ctx.toast('info', next ? '已显示隐藏文件' : '已隐藏系统文件')
+    },
+  },
+  {
+    id: 'imageReplace',
+    name: '净图替换',
+    description: '自动定位当前文件夹，批量查找白底图并按比例/厘米尺寸精准替换',
+    icon: null,
+    tag: '原生',
+    hasToolbarEntry: true,
+    run: (ctx) => {
+      // 「此电脑」等无具体目录时：不传路径，直接以原生默认行为打开
+      void ctx.launchImageReplace(ctx.currentDir).then((res) => {
+        if (res.ok) ctx.toast('success', '正在启动「净图替换」…')
+        else ctx.toast('error', res.error ?? '启动「净图替换」失败')
+      })
     },
   },
 ]

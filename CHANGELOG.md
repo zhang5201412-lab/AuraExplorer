@@ -15,6 +15,79 @@
 
 ---
 
+## [1.2.0] - 2026-12-11
+
+**内置原生工具「净图替换」（ImageReplace 0.2.17）**，效率工具箱第 4 个工具。
+
+### 新增 Added
+
+#### 架构决策：原生内嵌联动，严禁 JS 重写
+ImageReplace 依赖 Windows GDI+ 与**精确 DPI / 厘米换算**，任何 JS/Canvas 重写都会引入尺寸误差。
+因此采用「源码入库 → 独立编译 → electron-builder 内嵌 → 主进程拉起」方案，
+业务逻辑 100% 留在原生进程内。
+
+#### 1. 源码接入与最小化微调
+- 源码解压至 `tools/image-replace/`（保留上游全部文档与 `build.ps1`，便于独立维护）。
+- 仅改动 `Program.cs` 两处：
+  - `Main(string[] args)`：新增 `StartupFolder(args)` 解析 `args[0]`，仅当是**已存在的目录**时才采用；
+  - `MainWindow` 增加 `MainWindow(string startupFolder)` 重载（原无参构造改为委托调用），
+    在构造函数末尾 `Shown += async (…) => await ScanFolder(folder)` —— 窗口出现后再扫描，
+    不阻塞构造；**不传参数时行为与原版完全一致**。
+- `build.ps1 -Verify` 编译通过，`Verify.exe` 回归 **100% 通过**：
+  `Passed: scan, search and ratio handling, in-place writes, read-only and overflow isolation,
+  backup and undo, cancellation, WinForms state, thumbnails, and result preview.`
+
+#### 2. 主进程安全启动与打包集成
+- 新增 `electron/services/image-replace-service.ts`：
+  - 路径解析：开发 → `<项目根>/tools/image-replace/dist/ImageReplace.exe`；
+    生产 → `<process.resourcesPath>/tools/ImageReplace.exe`；
+  - 校验存在性、是否文件、大小非 0；
+  - **仅当路径真实存在且是目录**时才作为参数传入，否则不带参数（「此电脑」场景）；
+  - `spawn(exe, args, { detached: true, stdio: 'ignore' })` + `unref()`，AuraExplorer 关闭后工具独立存活。
+- 新增 IPC `toolbox:launchImageReplace(folderPath)` → `{ exePath, withFolder, pid }`（便于排查打包路径）。
+- `package.json` 新增 `build.extraResources`：
+  `{ from: "tools/image-replace/dist/ImageReplace.exe", to: "tools/ImageReplace.exe" }`
+  → 打包后位于 `resources/tools/ImageReplace.exe`。
+
+#### 3. 效率工具箱第 4 个工具
+- `tool-registry.ts` 注册 `imageReplace`：名称「净图替换」，分类「原生」，
+  说明「自动定位当前文件夹，批量查找白底图并按比例/厘米尺寸精准替换」，
+  `hasToolbarEntry: true`（开关可控制主工具栏快捷入口）。
+- 工具栏新增「净图替换」轻量按钮（与拼图/重命名同一视觉语言）。
+- **界面精修**：删除抽屉底部带 `tool-registry.ts` 程序员文案的「更多工具开发中」虚线占位框。
+- 抽屉分组顺序：媒体 → 文件 → 原生 → 视图。
+
+### 变更 Changed
+- `ToolDef.tag` 新增 `'原生'` 分类。
+- `ToolRunContext` 新增 `launchImageReplace(folderPath)` 能力。
+- 版本号 `1.1.0` → **`1.2.0`**。
+
+### 验证 Verified
+
+| 场景 | 验收项 | 结果 |
+| --- | --- | --- |
+| 编译 | `build.ps1 -Verify` | ✅ ImageReplace.exe 98KB / Verify.exe 148KB |
+| 回归 | `Verify.exe` 全量 | ✅ **100% 通过**（10 组用例） |
+| 开发模式 | 拉起路径 | ✅ `tools\image-replace\dist\ImageReplace.exe` |
+| 开发模式 | 目录传参 | ✅ `withFolder=true`，70.4ms 拉起，pid 有效 |
+| 开发模式 | 无目录 | ✅ 「此电脑」→ `withFolder=false`，不传路径 |
+| 开发模式 | 自动扫描 | ✅ 原生窗口标题「净图替换」，路径显示 `…\.tmp-many`，**结果 200 张** |
+| 生产模式 | 内嵌路径 | ✅ `release\win-unpacked\resources\tools\ImageReplace.exe` |
+| 生产模式 | 进程命令行 | ✅ `…\resources\tools\ImageReplace.exe "…\.tmp-shotdir"` |
+| 生产模式 | 无路径报错 | ✅ 无（`extraResources` 生效） |
+| 工具箱 | 工具列表 | ✅ 4 个：拼图 / 批量重命名 / **净图替换** / 显示隐藏文件 |
+| 工具箱 | 占位框 | ✅ 已删除（`更多工具开发中`、`tool-registry.ts` 文案均消失） |
+| 成品 | 双击启动 | ✅ trace `version=1.2.0` → `window created` |
+
+> 说明：读取 WinForms 控件文本所需的 `Add-Type` / `Reflection.Assembly` 在本机被安全策略拦截，
+> 因此「已自动加载扫描」是通过 **Electron `desktopCapturer` 全屏截图**直接确认的：
+> 窗口显示目标路径且「结果 200 张」，缩略图列表已填充。
+
+### 踩坑
+- NSIS 打包偶发 `7za.exe exit code 8`：新生成的 exe 被系统扫描短暂占用，等待后重试即恢复。
+
+---
+
 ## [1.1.0] - 2026-12-11
 
 **核心体验、性能与 Win11 视觉全面升级**。5 大模块落地，M2~M5 功能与既有数据 100% 兼容。
@@ -582,7 +655,8 @@
 
 | 版本 | 日期 | 里程碑 | 摘要 |
 | --- | --- | --- | --- |
-| **1.1.0** | **2026-12-11** | **v1.1.0 体验升级** | **原生缩略图（LRU 200）、5 种 Win11 视图、彩色 Fluent 图标、独立快捷标签栏（» 溢出+搜索）、侧栏调宽与 Ctrl+B** |
+| **1.2.0** | **2026-12-11** | **v1.2.0 原生工具** | **内置 C# 原生工具「净图替换」（ImageReplace 0.2.17）内嵌打包，效率工具箱第 4 个工具** |
+| 1.1.0 | 2026-12-11 | v1.1.0 体验升级 | **原生缩略图（LRU 200）、5 种 Win11 视图、彩色 Fluent 图标、独立快捷标签栏（» 溢出+搜索）、侧栏调宽与 Ctrl+B** |
 | 1.0.1 | 2026-12-11 | v1.0.x 修复 | **性能与交互修复：目录读取 2080ms→7~39ms（缓存 0.7ms）、窗口标题栏可拖动** |
 | 1.0.0 | 2026-12-11 | M5 | **首个正式版：效率工具箱（注册表架构 + 批量重命名 + 隐藏文件）+ 应用图标 + NSIS/便携版打包** |
 | 0.4.0 | 2026-12-11 | M4 | 一键图片拼图（Canvas 2D、实时预览、三路导出、36 张/40MP 防爆保护） |

@@ -2,6 +2,8 @@ node_modules/
 dist/
 dist-electron/
 release/
+# 打包时若主 release 下 asar 被系统占用，会用这些独立输出目录中转（构建产物，不纳入版本控制）
+release-v*/
 .vite/
 *.log
 npm-debug.log*

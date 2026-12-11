@@ -2,11 +2,11 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 当前版本 | v1.1.0 |
-| 当前里程碑 | **v1.1.0 体验升级（已完成）：缩略图/视图/视觉/快捷标签栏/侧栏** |
+| 当前版本 | v1.2.0 |
+| 当前里程碑 | **v1.2.0 原生工具集成（已完成）：内置「净图替换」C# 工具** |
 | 整体进度 | ██████████ 100%（5/5 里程碑） |
-| Git 状态 | `main` 已推送至 `github.com/zhang5201412-lab/AuraExplorer`，tag `v1.0.0` / `v1.0.1` / `v1.1.0` |
-| 最后更新 | 2026-12-11（v1.1.0） |
+| Git 状态 | `main` 已推送至 `github.com/zhang5201412-lab/AuraExplorer`，tag `v1.0.0` / `v1.0.1` / `v1.1.0` / `v1.2.0` |
+| 最后更新 | 2026-12-11（v1.2.0） |
 
 > 优先级：`P0` 阻塞发布 / `P1` 核心功能 / `P2` 体验优化
 > 状态：`[ ]` 待办　`[~]` 进行中　`[x]` 已完成　`[!]` 阻塞
@@ -270,6 +270,32 @@
 
 ---
 
+## v1.2.0 内置原生工具「净图替换」（已完成 ✅）
+
+| ID | 任务 | 状态 |
+| --- | --- | --- |
+| 1 | 源码入库 `tools/image-replace/`，仅微调 `Main(args)` 与 `MainWindow` 构造 | [x] |
+| 2 | `build.ps1 -Verify` 编译 + `Verify.exe` 回归 100% 通过 | [x] |
+| 3 | 主进程 `toolbox:launchImageReplace`：开发/生产双路径 + 校验 + detached 拉起 | [x] |
+| 4 | `package.json` `extraResources` → `resources/tools/ImageReplace.exe` | [x] |
+| 5 | 工具箱注册第 4 个工具「净图替换」+ 工具栏快捷入口 + 开关控制 | [x] |
+| 6 | 删除抽屉底部程序员占位框 | [x] |
+
+**实测**
+
+| 场景 | 结果 |
+| --- | --- |
+| Verify.exe 回归 | ✅ 100%（scan / search / in-place writes / backup / undo / WinForms state / thumbnails） |
+| 开发模式拉起 | ✅ `tools\image-replace\dist\ImageReplace.exe`，70.4ms |
+| 生产模式拉起 | ✅ `resources\tools\ImageReplace.exe "…\.tmp-shotdir"` |
+| 自动扫描 | ✅ 窗口显示目标路径 + **结果 200 张** |
+| 无目录（此电脑） | ✅ 不传参数，保持原生默认行为 |
+
+**构建前置**：`tools/image-replace/dist/ImageReplace.exe` 已随仓库提交，
+可直接 `npm run dist`；若需重新编译，在 `tools/image-replace` 执行 `build.ps1 -Verify`。
+
+---
+
 ## 下一步行动（Next Actions）
 
 全项目里程碑 M1~M5 已全部完成并发布 v1.0.0，当前无待办里程碑。
@@ -307,8 +333,8 @@ npm run dist
 
 | 产物 | 路径 | 用途 |
 | --- | --- | --- |
-| 便携版 | `release/AuraExplorer-1.1.0-portable.exe` | 双击即用，免安装 |
-| 安装包 | `release/AuraExplorer-1.1.0-setup.exe` | NSIS 安装，可选目录、建桌面图标 |
+| 便携版 | `release/AuraExplorer-1.2.0-portable.exe` | 双击即用，免安装 |
+| 安装包 | `release/AuraExplorer-1.2.0-setup.exe` | NSIS 安装，可选目录、建桌面图标 |
 | 解包目录 | `release/win-unpacked/AuraExplorer.exe` | 绿色版，可直接运行 |
 
 | 变量 | 作用 |

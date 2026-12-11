@@ -4,6 +4,7 @@ import type { IpcResult } from '../../src/types/ipc'
 import type { RenameOptions } from '../../src/types/models'
 import { readToolbox, writeToolbox } from '../services/toolbox-service'
 import { executeBatchRename } from '../services/batch-rename-service'
+import { launchImageReplace, resolveImageReplacePath } from '../services/image-replace-service'
 
 const fail = (err: unknown): IpcResult<never> => ({
   ok: false,
@@ -38,6 +39,15 @@ export function registerToolboxHandlers(): void {
       }
     },
   )
+
+  // 内置原生工具「净图替换」：校验 exe 存在 → detached 拉起 → 传入当前文件夹
+  ipcMain.handle(IPC.toolbox.launchImageReplace, (_e, folderPath: string) => {
+    try {
+      return { ok: true as const, data: launchImageReplace(folderPath ?? '') }
+    } catch (err) {
+      return fail(err)
+    }
+  })
 
   ipcMain.handle(
     IPC.batchRename.execute,

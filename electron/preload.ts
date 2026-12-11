@@ -52,6 +52,8 @@ const api: AuraApi = {
   toolbox: {
     read: () => ipcRenderer.invoke(IPC.toolbox.read),
     setEnabled: (payload) => ipcRenderer.invoke(IPC.toolbox.setEnabled, payload),
+    launchImageReplace: (folderPath) =>
+      ipcRenderer.invoke(IPC.toolbox.launchImageReplace, folderPath),
   },
   batchRename: {
     execute: (payload) => ipcRenderer.invoke(IPC.batchRename.execute, payload),

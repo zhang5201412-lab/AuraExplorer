@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.1.0 |
+| 文档版本 | v1.2.0 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -156,6 +156,7 @@ AuraExplorer/
 │        ├─ useToolbox.ts         # 开关状态 + 持久化
 │        ├─ ToolboxPanel.tsx      # 抽屉主界面（注册表驱动）
 │        └─ BatchRenameDialog.tsx # 批量重命名（实时对比预览）
+├─ tools/image-replace/       # 内置原生 C# 工具「净图替换」（v1.2.0）
 ├─ build/                     # 打包资源（icon.ico / icon.png）
 └─ release/                   # 打包产物（git 忽略）
 ├─ scripts/
@@ -769,6 +770,78 @@ hiddenTabs → » N 面板（搜索框覆盖全部标签）
 `SidebarResizer.tsx`：4px 热区 + `pointerdown/move/up`（Pointer Events 比 mouse 更稳），
 拖拽中 `body` 禁用文本选中并强制 `col-resize` 光标，松手才落盘。
 范围 150~420px，双击恢复 216px。`Ctrl+B` 一键显隐。
+
+---
+
+---
+
+## 15. 内置原生工具：净图替换（v1.2.0）
+
+### 15.1 为什么要内嵌原生进程
+
+`ImageReplace`（净图替换，C# WinForms + GDI+）依赖**精确的 DPI / 厘米换算**
+与 Windows 系统绘图 API。任何 JS/Canvas 重写都会引入尺寸误差，
+因此**严禁重写业务逻辑**，采用「源码入库 + 独立编译 + 内嵌打包 + 主进程拉起」。
+
+### 15.2 目录与产物
+
+```
+tools/image-replace/            ← 上游源码（自带 AGENTS/PRD/ARCHITECTURE/BUGS/TASKS）
+├─ Program.cs                   ← 仅微调 Main(args) 与 MainWindow 构造
+├─ Batch.cs / PrintResolution.cs / SearchQuery.cs
+├─ ThumbnailView.cs / ResultListView.cs
+├─ Verify.cs                    ← 自带的回归测试（10 组用例）
+├─ build.ps1                    ← 调用 .NET Framework 4.x 编译器
+└─ dist/ImageReplace.exe        ← 构建产物（随仓库提交，保证可直接打包）
+```
+
+**打包后**：`<安装目录>/resources/tools/ImageReplace.exe`
+
+### 15.3 源码改动（仅两处）
+
+| 位置 | 改动 |
+| --- | --- |
+| `Program.Main` | 改签名 `Main(string[] args)`；新增 `StartupFolder(args)`：`args[0]` 经 `Path.GetFullPath` 规范化且 `Directory.Exists` 为真才采用，否则返回 `null` |
+| `MainWindow` | 新增 `MainWindow(string startupFolder)` 重载（原无参构造委托为 `this(null)`）；构造函数末尾 `Shown += async (…) => await ScanFolder(folder)` |
+
+要点：扫描挂在 `Shown` 事件上，**不阻塞窗口构造**；`initialFolder` 为 null 时
+完全走原逻辑，行为与原版零差异。
+
+### 15.4 主进程启动（`image-replace-service.ts`）
+
+```
+resolveImageReplacePath()
+  ├─ app.isPackaged → process.resourcesPath/tools/ImageReplace.exe
+  └─ 开发模式       → app.getAppPath()/tools/image-replace/dist/ImageReplace.exe
+        ↓
+校验存在 + 是文件 + size > 0（否则抛出可读错误，UI 直接提示）
+        ↓
+folderPath 非空 && 存在 && 是目录 → args=[folderPath]；否则 args=[]
+        ↓
+spawn(exe, args, { detached: true, stdio: 'ignore' }) → child.unref()
+        ↓
+返回 { exePath, withFolder, pid }（便于排查打包路径问题）
+```
+
+`detached` 的意义：AuraExplorer 关闭后原生工具**独立存活**，互不牵连。
+
+IPC：`toolbox:launchImageReplace(folderPath)`，统一 `IpcResult` 包络。
+
+### 15.5 打包集成
+
+```json
+"extraResources": [
+  { "from": "tools/image-replace/dist/ImageReplace.exe", "to": "tools/ImageReplace.exe" }
+]
+```
+
+即安装后位于 `resources/tools/ImageReplace.exe`，与 `resolveImageReplacePath()` 的生产分支一致。
+
+### 15.6 工具注册
+
+`TOOL_REGISTRY` 第 4 项：`id: 'imageReplace'`，`tag: '原生'`，`hasToolbarEntry: true`。
+`ToolRunContext.launchImageReplace(currentDir)` 由 App 注入，`currentDir === ''`（此电脑）
+时传空串 → 服务层判定不传参数。
 
 ---
 

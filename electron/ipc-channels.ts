@@ -48,6 +48,7 @@ export const IPC = {
   toolbox: {
     read: 'toolbox:read',
     setEnabled: 'toolbox:setEnabled',
+    launchImageReplace: 'toolbox:launchImageReplace',
   },
   batchRename: {
     execute: 'batchRename:execute',

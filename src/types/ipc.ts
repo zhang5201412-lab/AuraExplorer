@@ -95,6 +95,16 @@ export interface BatchRenameResult {
 /** 工具箱状态 */
 export type ToolboxState = ToolboxFile
 
+/** 原生工具拉起结果 */
+export interface ImageReplaceLaunch {
+  /** 实际启动的可执行文件绝对路径（便于排查打包路径问题） */
+  exePath: string
+  /** 是否传入了文件夹参数 */
+  withFolder: boolean
+  /** 子进程 pid */
+  pid: number
+}
+
 /** preload 暴露到 window.aura 的 API 形状 */
 export interface AuraApi {
   app: {
@@ -153,6 +163,8 @@ export interface AuraApi {
     read: () => Promise<IpcResult<ToolboxState>>
     /** 设置某工具开关，返回最新状态 */
     setEnabled: (payload: { id: string; enabled: boolean }) => Promise<IpcResult<ToolboxState>>
+    /** 拉起内置原生工具 ImageReplace.exe（净图替换），传入当前浏览文件夹 */
+    launchImageReplace: (folderPath: string) => Promise<IpcResult<ImageReplaceLaunch>>
   }
   batchRename: {
     execute: (payload: {

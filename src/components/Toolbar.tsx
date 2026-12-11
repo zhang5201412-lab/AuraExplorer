@@ -17,6 +17,7 @@ import {
   PanelLeft,
   ChevronDown,
   Tags,
+  Wand2,
 } from 'lucide-react'
 import { VIEW_MODES, type SortField, type SortDirection, type ViewMode } from '../types/models'
 
@@ -30,6 +31,7 @@ interface Props {
   collageImageCount: number
   showCollageEntry: boolean
   showRenameEntry: boolean
+  showImageReplaceEntry: boolean
   showHidden: boolean
   /** 侧栏与快捷标签栏的显隐状态 */
   sidebarVisible: boolean
@@ -48,6 +50,7 @@ interface Props {
   onOpenToolbox: () => void
   onToggleSidebar: () => void
   onToggleTagsBar: () => void
+  onImageReplace: () => void
 }
 
 /**
@@ -64,6 +67,7 @@ export function Toolbar({
   collageImageCount,
   showCollageEntry,
   showRenameEntry,
+  showImageReplaceEntry,
   showHidden,
   sidebarVisible,
   tagsBarVisible,
@@ -81,6 +85,7 @@ export function Toolbar({
   onOpenToolbox,
   onToggleSidebar,
   onToggleTagsBar,
+  onImageReplace,
 }: Props) {
   const current = VIEW_MODES.find((v) => v.key === viewMode) ?? VIEW_MODES[3]
 
@@ -139,6 +144,16 @@ export function Toolbar({
         <CmdButton label="批量重命名选中文件" onClick={onBatchRename}>
           <Palette size={16} />
           <span className="text-[12px]">重命名</span>
+        </CmdButton>
+      )}
+
+      {showImageReplaceEntry && (
+        <CmdButton
+          label="净图替换：自动定位当前文件夹，批量查找白底图并按比例/厘米尺寸精准替换"
+          onClick={onImageReplace}
+        >
+          <Wand2 size={16} />
+          <span className="text-[12px]">净图替换</span>
         </CmdButton>
       )}
 

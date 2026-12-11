@@ -26,8 +26,8 @@
 
 | 产物 | 路径 | 说明 |
 | --- | --- | --- |
-| **便携版** | `release/AuraExplorer-1.1.0-portable.exe` | **双击即用，免安装**（80 MB） |
-| 安装包 | `release/AuraExplorer-1.1.0-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
+| **便携版** | `release/AuraExplorer-1.2.0-portable.exe` | **双击即用，免安装**（80 MB） |
+| 安装包 | `release/AuraExplorer-1.2.0-setup.exe` | NSIS 安装，可选目录、建桌面图标（81 MB） |
 | 解包版 | `release/win-unpacked/AuraExplorer.exe` | 绿色目录版，可直接运行（181 MB） |
 
 > 首次运行若被 SmartScreen 拦截：点「更多信息」→「仍要运行」（本版未做代码签名）。
@@ -105,7 +105,7 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 
 ---
 
-## 已验证状态（v1.1.0）
+## 已验证状态（v1.2.0）
 
 | 里程碑 | 验收项 | 结果 |
 | --- | --- | --- |
@@ -141,6 +141,10 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 | v1.1.0 | 5 种视图 | ✅ 208/136/108/178px 网格 + 列表，重启记忆 |
 | v1.1.0 | 快捷标签栏 | ✅ 32 标签 → 11 可见 + `» 21`，面板搜索定位 |
 | v1.1.0 | 侧栏调宽 / Ctrl+B | ✅ 150~420px 拖拽 + 显隐，重启恢复 |
+| v1.2.0 | 净图替换 Verify 回归 | ✅ 100%（10 组用例） |
+| v1.2.0 | 净图替换 开发模式拉起 | ✅ 70.4ms，`withFolder=true` |
+| v1.2.0 | 净图替换 生产模式拉起 | ✅ `resources\tools\ImageReplace.exe "…\文件夹"` |
+| v1.2.0 | 净图替换 自动扫描 | ✅ 窗口显示目标路径 + 结果 200 张 |
 
 ---
 
@@ -259,6 +263,26 @@ npm run dist    # 产出 release/ 下的 portable + setup 两个 exe
 
 ---
 
+## 净图替换怎么用（v1.2.0）
+
+「净图替换」是内置的 **C# 原生工具**（GDI+ 精确 DPI/厘米换算，非 JS 重写），
+用于在文件夹中批量查找**白底图**并按比例或厘米尺寸**精准替换**。
+
+**使用**
+
+1. 在 AuraExplorer 里进入目标文件夹；
+2. 点工具栏「净图替换」，或打开「工具箱 → 原生 → 净图替换 → 立即使用」；
+3. 原生窗口自动弹出并**自动加载、扫描当前文件夹**（含子目录）；
+4. 在原生工具里「选取替换图」→ 勾选可替换项 → 「覆盖选中图片」。
+   覆盖前可勾选「自动备份」，支持「撤销上次覆盖」。
+
+**注意**
+- 该工具是**独立进程**，关闭 AuraExplorer 不会把它一起关掉；
+- 在「此电脑」视图点击时不传路径，等价于直接打开原生工具；
+- 工具箱里关掉它的开关后，主工具栏的快捷入口会同步隐藏。
+
+---
+
 ## 常用快捷键
 
 | 快捷键 | 功能 |
@@ -307,8 +331,8 @@ npm run dist
 
 | 产物 | 路径 | 大小 |
 | --- | --- | --- |
-| 便携版（双击即用） | `release/AuraExplorer-1.1.0-portable.exe` | 80 MB |
-| NSIS 安装包 | `release/AuraExplorer-1.1.0-setup.exe` | 81 MB |
+| 便携版（双击即用） | `release/AuraExplorer-1.2.0-portable.exe` | 80 MB |
+| NSIS 安装包 | `release/AuraExplorer-1.2.0-setup.exe` | 81 MB |
 | 解包目录 | `release/win-unpacked/AuraExplorer.exe` | 181 MB |
 
 安装包支持自定义安装路径，**不请求管理员权限**，不写入系统目录。

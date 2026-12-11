@@ -35,7 +35,7 @@ import { useSettings } from './hooks/useSettings'
 import CollageDialog, { pickCollageImages } from './features/collage/CollageDialog'
 import ToolboxPanel from './features/toolbox/ToolboxPanel'
 import BatchRenameDialog from './features/toolbox/BatchRenameDialog'
-import { type ToolDef, type ToolRunContext } from './features/toolbox/tool-registry'
+import { type ToolDef, type ToolRunContext, getTool } from './features/toolbox/tool-registry'
 import { useToolbox } from './features/toolbox/useToolbox'
 import type { ViewMode } from './types/models'
 
@@ -343,6 +343,10 @@ export default function App() {
       })),
       openCollage,
       openBatchRename,
+      launchImageReplace: (folderPath: string) =>
+        window.aura.toolbox.launchImageReplace(folderPath).then((res) =>
+          res.ok ? { ok: true } : { ok: false, error: res.error },
+        ),
       setShowHidden,
       showHidden,
       toast: actions.toast,
@@ -686,6 +690,11 @@ export default function App() {
         onCollage={openCollage}
         showCollageEntry={toolbox.isEnabled('collage')}
         showRenameEntry={toolbox.isEnabled('batchRename')}
+        showImageReplaceEntry={toolbox.isEnabled('imageReplace')}
+        onImageReplace={() => {
+          const tool = getTool('imageReplace')
+          if (tool) runTool(tool)
+        }}
         showHidden={showHidden}
         onBatchRename={openBatchRename}
         onToggleHidden={() =>
