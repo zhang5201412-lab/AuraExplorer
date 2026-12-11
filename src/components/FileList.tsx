@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react'
 import { AlertCircle, FolderOpen, Loader2, SearchX, ShieldAlert } from 'lucide-react'
 import type { FileEntry } from '../types/ipc'
 import {
@@ -7,8 +7,16 @@ import {
   type SortField,
   type ViewMode,
 } from '../types/models'
-import { describeType, formatDate, formatSize, isImage } from '../lib/format'
-import { FluentFileIcon } from './FluentIcons'
+import { describeType, formatDate, formatSize } from '../lib/format'
+import {
+  AURA_DRAG_MIME,
+  dragSession,
+  registerDragResolver,
+  resolveDragPayload,
+} from '../lib/drag-session'
+import { useDirDropZone } from '../hooks/useDirDropZone'
+import { FluentFolder } from './FluentIcons'
+import { FileTypeIcon } from './FileTypeIcon'
 import Thumbnail from './Thumbnail'
 import RenameInput from './RenameInput'
 
@@ -32,6 +40,12 @@ export interface FileListProps {
   onRenameCancel: () => void
   /** 空白区域右键（用于新建/粘贴） */
   onBlankContextMenu: (e: React.MouseEvent) => void
+  /** 内部拖拽投放：移动 / Ctrl 复制到目标目录 */
+  onDropInto: (paths: string[], dir: string, copy: boolean) => void
+  /** 外部文件拖入：复制到当前目录（dir 为命中的子目录，可为 null） */
+  onDropFiles: (files: File[], dir: string | null) => void
+  /** 当前目录绝对路径（拖拽载荷的 sourceDir） */
+  currentDir: string
 }
 
 /**
@@ -61,9 +75,41 @@ export function FileList(props: FileListProps) {
     onRenameCommit,
     onRenameCancel,
     onBlankContextMenu,
+    onDropInto,
+    onDropFiles,
+    currentDir,
   } = props
 
   const listRef = useRef<HTMLDivElement>(null)
+
+  /** 目录投放：子文件夹卡片/行与空白区都带 data-drop-dir */
+  const dropZone = useDirDropZone({ onDropInto, onDropFiles })
+
+  // 拖拽时用最新选中集合与目录类型构造载荷（不通过 props 传给 memo 卡片）
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
+  const dirMapRef = useRef<Map<string, boolean>>(new Map())
+  dirMapRef.current = useMemo(
+    () => new Map(entries.map((e) => [e.path, e.isDirectory])),
+    [entries],
+  )
+  const dirRef = useRef(currentDir)
+  dirRef.current = currentDir
+
+  useEffect(() => {
+    registerDragResolver((entryPath, isSelected) => {
+      const paths = isSelected && selectedRef.current.size > 0 ? [...selectedRef.current] : [entryPath]
+      const map = dirMapRef.current
+      const dirs = paths.filter((p) => map.get(p)).length
+      return {
+        paths,
+        sourceDir: dirRef.current,
+        allDirectories: dirs === paths.length,
+        allFiles: dirs === 0,
+      }
+    })
+    return () => registerDragResolver(null)
+  }, [])
 
   const handleBlankMouseDown = useCallback(
     (e: React.MouseEvent) => {
@@ -116,9 +162,11 @@ export function FileList(props: FileListProps) {
     return (
       <div
         ref={listRef}
+        data-drop-dir={currentDir}
         className="flex-1 overflow-auto bg-white"
         onMouseDown={handleBlankMouseDown}
         onContextMenu={(e) => onBlankContextMenu(e)}
+        {...dropZone.handlers}
       >
         {/* 表头 */}
         <div className="sticky top-0 z-10 flex h-8 items-center border-b border-aura-divider bg-white px-2 text-[11.5px] font-medium text-aura-text-2">
@@ -137,6 +185,7 @@ export function FileList(props: FileListProps) {
               entry={entry}
               isSelected={selected.has(entry.path)}
               isRenaming={renamingPath === entry.path}
+              isDropOver={dropZone.overDir === entry.path}
               onOpen={onOpen}
               onSelect={onSelect}
               onContextMenu={onContextMenu}
@@ -156,9 +205,11 @@ export function FileList(props: FileListProps) {
   return (
     <div
       ref={listRef}
+      data-drop-dir={currentDir}
       className={['flex-1 overflow-auto bg-white', compact ? 'p-2' : 'p-4'].join(' ')}
       onMouseDown={handleBlankMouseDown}
       onContextMenu={(e) => onBlankContextMenu(e)}
+      {...dropZone.handlers}
     >
       <div
         className={compact ? 'grid gap-0.5' : 'grid gap-1.5'}
@@ -172,6 +223,7 @@ export function FileList(props: FileListProps) {
             compact={compact}
             isSelected={selected.has(entry.path)}
             isRenaming={renamingPath === entry.path}
+            isDropOver={dropZone.overDir === entry.path}
             onOpen={onOpen}
             onSelect={onSelect}
             onContextMenu={onContextMenu}
@@ -190,11 +242,32 @@ interface ItemProps {
   entry: FileEntry
   isSelected: boolean
   isRenaming: boolean
+  /** 当前是否被拖拽悬停（文件夹投放高亮） */
+  isDropOver: boolean
   onOpen: (entry: FileEntry) => void
   onSelect: (path: string, mode: 'single' | 'toggle') => void
   onContextMenu: (e: React.MouseEvent, entry: FileEntry | null) => void
   onRenameCommit: (entry: FileEntry, name: string) => void
   onRenameCancel: () => void
+}
+
+/**
+ * 开始拖动一个条目（v1.3.0）。
+ * - 若该条目已选中，则整批拖动当前选中项；否则只拖它自己
+ * - 载荷同时写进 dragSession（供内部投放立即读取）与 dataTransfer
+ */
+function startItemDrag(e: React.DragEvent, entry: FileEntry, isSelected: boolean): void {
+  const payload = resolveDragPayload(entry.path, isSelected) ?? {
+    paths: [entry.path],
+    sourceDir: '',
+    allDirectories: entry.isDirectory,
+    allFiles: !entry.isDirectory,
+  }
+
+  dragSession.start(payload)
+  e.dataTransfer.effectAllowed = 'copyMove'
+  e.dataTransfer.setData(AURA_DRAG_MIME, JSON.stringify(payload.paths))
+  e.dataTransfer.setData('text/plain', payload.paths.join('\n'))
 }
 
 /** Win11 冰蓝选中态（BUG-021） */
@@ -205,6 +278,7 @@ const FileRow = memo(function FileRow({
   entry,
   isSelected,
   isRenaming,
+  isDropOver,
   onOpen,
   onSelect,
   onContextMenu,
@@ -217,6 +291,8 @@ const FileRow = memo(function FileRow({
 
   return (
     <div
+      draggable
+      onDragStart={(e) => startItemDrag(e, entry, isSelected)}
       onMouseDown={(e) => {
         e.stopPropagation()
         onSelect(entry.path, e.ctrlKey || e.metaKey ? 'toggle' : 'single')
@@ -227,13 +303,20 @@ const FileRow = memo(function FileRow({
         if (!isSelected) onSelect(entry.path, 'single')
         onContextMenu(e, entry)
       }}
+      {...(entry.isDirectory ? { 'data-drop-dir': entry.path } : {})}
       className={[
         'flex h-[30px] cursor-default items-center px-2 fluent-transition',
         isSelected ? SELECTED_CLS : HOVER_CLS,
+        isDropOver ? 'ring-2 ring-inset ring-aura-accent bg-aura-active/60' : '',
       ].join(' ')}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-        <FluentFileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={17} className="shrink-0" />
+        <FileTypeIcon
+          path={entry.path}
+          ext={entry.ext}
+          isDirectory={entry.isDirectory}
+          size={17}
+        />
         {isRenaming ? (
           <RenameInput
             initial={entry.name}
@@ -263,14 +346,13 @@ const FileCard = memo(function FileCard({
   compact,
   isSelected,
   isRenaming,
+  isDropOver,
   onOpen,
   onSelect,
   onContextMenu,
   onRenameCommit,
   onRenameCancel,
 }: ItemProps & { iconSize: number; compact: boolean }) {
-  const showThumb = !entry.isDirectory && isImage(entry.ext)
-
   // 选中态取消截断，完整显示 100% 文件名（BUG-024）
   const lines = isSelected ? 0 : nameLineClamp(iconSize)
 
@@ -286,6 +368,8 @@ const FileCard = memo(function FileCard({
 
   return (
     <div
+      draggable
+      onDragStart={(e) => startItemDrag(e, entry, isSelected)}
       onMouseDown={(e) => {
         e.stopPropagation()
         onSelect(entry.path, e.ctrlKey || e.metaKey ? 'toggle' : 'single')
@@ -296,10 +380,12 @@ const FileCard = memo(function FileCard({
         if (!isSelected) onSelect(entry.path, 'single')
         onContextMenu(e, entry)
       }}
+      {...(entry.isDirectory ? { 'data-drop-dir': entry.path } : {})}
       className={[
         'flex cursor-default rounded-fluent fluent-transition',
         compact ? 'items-center gap-2 px-1.5 py-1' : 'flex-col items-center gap-2 p-2',
         isSelected ? SELECTED_CLS : HOVER_CLS,
+        isDropOver ? 'ring-2 ring-aura-accent bg-aura-active' : '',
       ].join(' ')}
     >
       {/* 图标 / 缩略图：尺寸纯 CSS 变化，缩略图固定复用 256px 缓存 */}
@@ -307,20 +393,20 @@ const FileCard = memo(function FileCard({
         className="flex shrink-0 items-center justify-center overflow-hidden"
         style={{ width: iconSize, height: iconSize }}
       >
-        {showThumb ? (
+        {entry.isDirectory ? (
+          // 文件夹：保留 Win11 明黄渐变立体图标
+          <FluentFolder size={iconSize} className="shrink-0" />
+        ) : compact ? (
+          // 小图标：只取系统关联图标，省掉解码
+          <FileTypeIcon path={entry.path} ext={entry.ext} isDirectory={false} size={iconSize} />
+        ) : (
+          // 所有文件统一请求原生缩略图（PSD/AI/PDF/CDR…），失败自动回退真实图标
           <Thumbnail
             path={entry.path}
             name={entry.name}
             size={iconSize}
             bucket={256}
             rounded={iconSize < 160}
-          />
-        ) : (
-          <FluentFileIcon
-            ext={entry.ext}
-            isDirectory={entry.isDirectory}
-            size={iconSize}
-            className="shrink-0"
           />
         )}
       </div>

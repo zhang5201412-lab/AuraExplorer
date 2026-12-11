@@ -107,6 +107,8 @@ export interface BrowserApi {
   patchActive: (patch: Partial<TabState>) => void
   /** 文件操作后重新加载当前目录 */
   reload: () => Promise<void>
+  /** 使某个目录的 SWR 缓存失效（拖拽移动进该目录后调用） */
+  invalidateDir: (path: string) => void
 }
 
 export function useBrowser(showHidden = false): BrowserApi {
@@ -249,6 +251,12 @@ export function useBrowser(showHidden = false): BrowserApi {
     void navigate(parentPath(tab.path))
   }, [resolvedActiveId, navigate])
 
+  /** 使某个目录缓存失效（不影响当前视图） */
+  const invalidateDir = useCallback((target: string) => {
+    if (!target) return
+    dirCacheRef.current.delete(target.toLowerCase())
+  }, [])
+
   /** 文件操作后重新加载当前目录（强制绕过缓存，保证删/改后不显示旧数据） */
   const refresh = useCallback(async () => {
     const tab = tabsRef.current.find((t) => t.id === resolvedActiveId)
@@ -375,6 +383,7 @@ export function useBrowser(showHidden = false): BrowserApi {
     goForward,
     goUp,
     refresh,
+    invalidateDir,
     setSearch,
     setSort,
     toggleSortDirection,

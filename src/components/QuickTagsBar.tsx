@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Pin, Plus, Search, X } from 'lucide-react'
+import { Ban, MoveRight, Pin, PinIcon, Plus, Search, X } from 'lucide-react'
 import type { PinnedTab } from '../types/models'
 import { pinColorValue } from '../types/models'
+import { dragSession, hasInternalPayload } from '../lib/drag-session'
 
 interface Props {
   tabs: PinnedTab[]
@@ -19,7 +20,16 @@ interface Props {
   draggingId: string | null
   /** 新增标签（空数据时展示引导按钮） */
   onAddTag: () => void
+  /** 拖拽文件/文件夹到标签上：移入该标签目录（v1.3.0） */
+  onFilesInto: (paths: string[], dir: string, copy: boolean) => void
+  /** 拖拽文件夹到标签栏空白处：直接固定为新标签 */
+  onPinFolders: (paths: string[]) => void
+  /** 拖拽非文件夹到标签栏：给出禁止提示 */
+  onRejectPin: () => void
 }
+
+/** 拖拽到标签栏时的意图 */
+type DropIntent = { mode: 'move'; dir: string } | { mode: 'pin' } | { mode: 'forbidden' } | null
 
 /** 溢出按钮宽度估算（含间距） */
 const OVERFLOW_W = 44
@@ -49,6 +59,9 @@ export function QuickTagsBar({
   dragOverId,
   draggingId,
   onAddTag,
+  onFilesInto,
+  onPinFolders,
+  onRejectPin,
 }: Props) {
   const rowRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef<Map<string, HTMLElement>>(new Map())
@@ -58,6 +71,68 @@ export function QuickTagsBar({
   const overflowRef = useRef<HTMLDivElement>(null)
 
   const sorted = useMemo(() => [...tabs].sort((a, b) => a.order - b.order), [tabs])
+
+  /** 文件拖拽到标签栏时的意图（移动 / 固定新标签 / 禁止） */
+  const [intent, setIntent] = useState<DropIntent>(null)
+
+  /** 标签栏接收内部文件拖拽：悬停已有标签=移入，空白处=固定新标签 */
+  const onBarDragOver = useCallback((e: React.DragEvent) => {
+    if (!hasInternalPayload(e.dataTransfer)) return
+    const payload = dragSession.get()
+    if (!payload) return
+    e.preventDefault()
+    e.stopPropagation()
+
+    const tagEl = (e.target as HTMLElement).closest?.('[data-tag-dir]') as HTMLElement | null
+    const dir = tagEl?.getAttribute('data-tag-dir') ?? ''
+
+    if (dir) {
+      e.dataTransfer.dropEffect = e.ctrlKey || e.metaKey ? 'copy' : 'move'
+      setIntent({ mode: 'move', dir })
+      return
+    }
+    if (payload.allDirectories) {
+      e.dataTransfer.dropEffect = 'link'
+      setIntent({ mode: 'pin' })
+      return
+    }
+    // 只有普通文件落在空白处：不允许固定
+    e.dataTransfer.dropEffect = 'none'
+    setIntent({ mode: 'forbidden' })
+  }, [])
+
+  const onBarDragLeave = useCallback((e: React.DragEvent) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node)) return
+    setIntent(null)
+  }, [])
+
+  const onBarDrop = useCallback(
+    (e: React.DragEvent) => {
+      if (!hasInternalPayload(e.dataTransfer)) return
+      const payload = dragSession.get()
+      if (!payload) return
+      e.preventDefault()
+      e.stopPropagation()
+
+      const tagEl = (e.target as HTMLElement).closest?.('[data-tag-dir]') as HTMLElement | null
+      const dir = tagEl?.getAttribute('data-tag-dir') ?? ''
+
+      const current = intent
+      setIntent(null)
+      dragSession.end()
+
+      if (dir) {
+        onFilesInto(payload.paths, dir, e.ctrlKey || e.metaKey)
+        return
+      }
+      if (current?.mode === 'forbidden' || !payload.allDirectories) {
+        onRejectPin()
+        return
+      }
+      onPinFolders(payload.paths)
+    },
+    [intent, onFilesInto, onPinFolders, onRejectPin],
+  )
 
   /** 计算能放下多少个标签 */
   const measure = useCallback(() => {
@@ -127,35 +202,70 @@ export function QuickTagsBar({
     )
   }, [hiddenTabs, sorted, query])
 
-  // 空数据：展示引导
-  if (tabs.length === 0) {
-    return (
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-aura-divider bg-aura-surface px-3">
-        <Pin size={13} className="text-aura-text-3" />
-        <span className="text-[11.5px] text-aura-text-3">还没有快捷标签</span>
-        <button
-          type="button"
-          onClick={onAddTag}
-          className="flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[11.5px] text-aura-accent fluent-transition hover:bg-aura-active"
-        >
-          <Plus size={11} /> 把当前文件夹固定到这里
-        </button>
-        <div className="flex-1" />
-        <button
-          type="button"
-          onClick={onCollapse}
-          title="收起快捷标签栏"
-          className="rounded p-1 text-aura-text-3 fluent-transition hover:bg-aura-hover hover:text-aura-text"
-        >
-          <X size={13} />
-        </button>
-      </div>
-    )
-  }
+  // 空数据时的引导内容（仍放在同一容器里，保证空态也能接收拖拽固定）
+  const emptyContent = (
+    <>
+      <Pin size={13} className="text-aura-text-3" />
+      <span className="text-[11.5px] text-aura-text-3">还没有快捷标签</span>
+      <button
+        type="button"
+        onClick={onAddTag}
+        className="flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[11.5px] text-aura-accent fluent-transition hover:bg-aura-active"
+      >
+        <Plus size={11} /> 把当前文件夹固定到这里
+      </button>
+      <div className="flex-1" />
+    </>
+  )
 
   return (
-    <div className="relative flex h-9 shrink-0 items-center gap-1 border-b border-aura-divider bg-aura-surface px-2">
-      <div ref={rowRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+    <div
+      data-quick-tags="true"
+      className={[
+        'relative flex h-9 shrink-0 items-center border-b border-aura-divider bg-aura-surface',
+        tabs.length === 0 ? 'gap-2 px-3' : 'gap-1 px-2',
+        // 拖拽文件夹过来时整条标签栏显示虚线蓝框
+        intent === null
+          ? ''
+          : intent.mode === 'forbidden'
+            ? 'ring-2 ring-inset ring-red-400'
+            : 'ring-2 ring-inset ring-aura-accent bg-aura-active/40',
+      ].join(' ')}
+      onDragEnter={onBarDragOver}
+      onDragOver={onBarDragOver}
+      onDragLeave={onBarDragLeave}
+      onDrop={onBarDrop}
+    >
+      {/* 拖拽气泡：明确告诉用户松手会发生什么 */}
+      {intent && (
+        <div className="pointer-events-none absolute -top-7 left-2 z-[70] flex items-center gap-1 rounded-md bg-aura-text px-2 py-1 text-[11px] text-white shadow-fluent-pop">
+          {intent.mode === 'pin' && (
+            <>
+              <PinIcon size={11} /> 松手固定为快捷标签
+            </>
+          )}
+          {intent.mode === 'move' && (
+            <>
+              <MoveRight size={11} /> 移入「{basenameOf(intent.dir)}」
+            </>
+          )}
+          {intent.mode === 'forbidden' && (
+            <>
+              <Ban size={11} /> 只有文件夹才能固定为快捷标签
+            </>
+          )}
+        </div>
+      )}
+
+      {tabs.length === 0 && emptyContent}
+
+      <div
+        ref={rowRef}
+        className={[
+          'flex min-w-0 flex-1 items-center gap-1 overflow-hidden',
+          tabs.length === 0 ? 'hidden' : '',
+        ].join(' ')}
+      >
         {sorted.map((tab, idx) => {
           const active = activeId === tab.id
           const invalid = invalidIds.has(tab.id)
@@ -171,6 +281,7 @@ export function QuickTagsBar({
               tabIndex={isOverflowed ? -1 : 0}
               draggable={!isOverflowed}
               aria-hidden={isOverflowed}
+              data-tag-dir={tab.path}
               title={invalid ? `${tab.alias}（路径已失效）\n${tab.path}` : `${tab.alias}\n${tab.path}`}
               onClick={() => {
                 if (isOverflowed) return
@@ -196,6 +307,9 @@ export function QuickTagsBar({
                   : 'text-aura-text-2 hover:bg-aura-hover-soft',
                 invalid ? 'opacity-55' : '',
                 dragOverId === tab.id ? 'ring-2 ring-aura-accent/50' : '',
+                intent?.mode === 'move' && intent.dir === tab.path
+                  ? 'ring-2 ring-aura-accent bg-aura-active/70'
+                  : '',
                 draggingId === tab.id ? 'opacity-40' : '',
               ].join(' ')}
             >
@@ -309,3 +423,10 @@ export function QuickTagsBar({
 }
 
 export default QuickTagsBar
+
+/** 取路径最后一段，用于气泡文案 */
+function basenameOf(p: string): string {
+  const norm = p.replace(/[\\/]+$/, '')
+  const i = Math.max(norm.lastIndexOf('\\'), norm.lastIndexOf('/'))
+  return i >= 0 ? norm.slice(i + 1) : norm
+}

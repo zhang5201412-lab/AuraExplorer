@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent, nativeImage } from 'electron'
 import path from 'node:path'
 import { IPC } from '../ipc-channels'
 import type {
@@ -10,7 +10,12 @@ import type {
   PathInfo,
 } from '../../src/types/ipc'
 import * as svc from '../services/fs-service'
-import { toThumbUrl } from '../services/file-protocol'
+import { toIconUrl, toThumbUrl } from '../services/file-protocol'
+import { getFileIcon, getThumbnail } from '../services/thumb-service'
+
+/** 1x1 透明 PNG：startDrag 的 icon 字段必填，无预览图时的最小占位 */
+const TRANSPARENT_1PX =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 const ok = <T>(data: T): IpcResult<T> => ({ ok: true, data })
 const fail = (err: unknown): IpcResult<never> => ({
@@ -126,5 +131,50 @@ export function registerFsHandlers(): void {
   ipcMain.handle(
     IPC.fs.thumbUrl,
     wrap((_e, p: string, size?: number): string => toThumbUrl(p, size ?? 256)),
+  )
+
+  ipcMain.handle(
+    IPC.fs.iconUrl,
+    wrap((_e, p: string): string => toIconUrl(p)),
+  )
+
+  /**
+   * 拖出到外部程序（v1.3.0）：PS / AI / 微信 / 桌面。
+   * 用第一个文件的缩略图作拖拽预览图，拿不到则退回系统关联图标。
+   * startDrag 是同步阻塞的（直到用户松手），因此只传必要参数。
+   */
+  ipcMain.handle(
+    IPC.fs.startDrag,
+    async (event: IpcMainInvokeEvent, paths: string[]): Promise<null> => {
+      const list = (paths ?? []).filter((x) => typeof x === 'string' && x.length > 0)
+      if (list.length === 0) throw new Error('没有可拖出的文件')
+
+      // 拖拽预览图：缩略图 → 系统关联图标 → 1x1 透明占位（Item.icon 必填）
+      let icon: Electron.NativeImage | null = null
+      try {
+        const thumb = await getThumbnail(list[0], 128)
+        if (thumb) {
+          const img = nativeImage.createFromBuffer(thumb.data)
+          if (!img.isEmpty()) icon = img
+        }
+      } catch {
+        /* 忽略，继续尝试系统图标 */
+      }
+      if (!icon) {
+        try {
+          const sys = await getFileIcon(list[0])
+          if (sys) {
+            const img = nativeImage.createFromBuffer(sys.data)
+            if (!img.isEmpty()) icon = img
+          }
+        } catch {
+          /* 忽略 */
+        }
+      }
+      if (!icon) icon = nativeImage.createFromDataURL(TRANSPARENT_1PX)
+
+      event.sender.startDrag({ file: list[0], files: list, icon })
+      return null
+    },
   )
 }

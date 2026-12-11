@@ -1,56 +1,94 @@
-import { nativeImage } from 'electron'
+import { app, nativeImage } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 
 /**
- * 原生缩略图服务（v1.1.0 / BUG-016）。
+ * 原生缩略图 + 系统关联图标服务（v1.1 起 / v1.3.0 扩展）。
  *
- * 背景：v1.0.x 的 aura-file:// 直接返回**完整原图**流。
- * 一个 8MB / 6000×4000 的 JPG，Chromium 每次都要解码成 ~96MB 位图，
- * 大图标视图下几十张图同时解码 → 明显掉帧、内存飙升。
+ * 背景
+ *   v1.0 直接返回完整原图流，几 MB 的图每次解码成上百 MB 位图，列表滚动必卡。
+ *   v1.1 改为 nativeImage 生成 256px 缩略图 + LRU 200，但只服务 9 种图片扩展名，
+ *   PSD / AI / PDF / INDD / CDR 一律 403 —— 而这正是设计师最常打交道的格式（BUG-027）。
  *
- * 现在：主进程用 Electron 原生 `nativeImage.createThumbnailFromPath`
- * （Windows 走系统缩略图缓存，最快）生成 256px 的 PNG，
- * 并在主进程维护 LRU 内存缓存（默认 200 张），同一张图只解码一次。
- *
- * 零原生编译依赖：只用 Electron 内置能力，不引入 sharp / canvas。
+ * 现在（v1.3.0）
+ *   - 缩略图：任何**已存在文件**都可请求，由 Windows Shell 缩略图提供程序生成 256px PNG；
+ *   - 图标：失败时由协议层回退 `app.getFileIcon()` 取真实关联图标（消除灰白未知图标）；
+ *   - 并发：缩略图生成进**并发 4 的队列**，上百个 PSD 不会同时解码把主进程拖死；
+ *   - 缓存：缩略图 LRU 300，图标按扩展名 + 按路径双层缓存。
  */
 
 const DEFAULT_SIZE = 256
 const MAX_SIZE = 512
-const CACHE_LIMIT = 200
-/** 系统缩略图提供程序偶尔会卡住，超时后回退到直接缩放 */
+/** 缩略图 LRU 上限（v1.3.0 从 200 提到 300） */
+const THUMB_CACHE_LIMIT = 300
+/** 同时进行的原生解码数（性能红线） */
+const MAX_CONCURRENT = 4
+/** 系统缩略图提供程序偶尔卡住，超时后回退 */
 const THUMB_TIMEOUT = 2500
-
-/** SVG 无法被 nativeImage 解码，直接按原文件返回（体积小且矢量无损） */
-const RAW_EXTS = new Set(['svg'])
+/** 超大文件（PSB / 视频）不做缩略图，避免读几百 MB 去解码 */
+const MAX_FILE_BYTES = 512 * 1024 * 1024
 
 interface CacheItem {
   data: Buffer
   contentType: string
 }
 
-/** LRU：Map 插入有序，命中时删了再塞回队尾 */
-const cache = new Map<string, CacheItem>()
-/** 同 key 并发请求合并，避免同一张图被多次解码 */
-const inflight = new Map<string, Promise<CacheItem | null>>()
+/* ---------------- LRU 缓存 ---------------- */
 
-function cacheGet(key: string): CacheItem | undefined {
-  const hit = cache.get(key)
+const thumbCache = new Map<string, CacheItem>()
+const thumbInflight = new Map<string, Promise<CacheItem | null>>()
+const iconByPath = new Map<string, CacheItem | null>()
+/** 按扩展名复用（同类型的系统图标完全一致，省掉重复调用） */
+const iconByExt = new Map<string, CacheItem | null>()
+
+function lruGet(map: Map<string, CacheItem>, key: string): CacheItem | undefined {
+  const hit = map.get(key)
   if (!hit) return undefined
-  cache.delete(key)
-  cache.set(key, hit)
+  map.delete(key)
+  map.set(key, hit)
   return hit
 }
 
-function cacheSet(key: string, item: CacheItem): void {
-  cache.delete(key)
-  cache.set(key, item)
-  while (cache.size > CACHE_LIMIT) {
-    const oldest = cache.keys().next().value
+function lruSet(map: Map<string, CacheItem>, key: string, item: CacheItem, limit: number): void {
+  map.delete(key)
+  map.set(key, item)
+  while (map.size > limit) {
+    const oldest = map.keys().next().value
     if (oldest === undefined) break
-    cache.delete(oldest)
+    map.delete(oldest)
   }
+}
+
+/* ---------------- 并发队列（最多 4 个同时生成） ---------------- */
+
+let running = 0
+const waiting: (() => void)[] = []
+
+function acquireSlot(): Promise<void> {
+  if (running < MAX_CONCURRENT) {
+    running += 1
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve) => {
+    waiting.push(() => {
+      running += 1
+      resolve()
+    })
+  })
+}
+
+function releaseSlot(): void {
+  running = Math.max(0, running - 1)
+  const next = waiting.shift()
+  if (next) next()
+}
+
+function withSlot<T>(task: () => Promise<T>): Promise<T> {
+  return acquireSlot().then(() =>
+    task().finally(() => {
+      releaseSlot()
+    }),
+  )
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
@@ -79,78 +117,128 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
   })
 }
 
-/** SVG 等无法解码的格式：原样返回，交给 Chromium 渲染 */
+/* ---------------- 缩略图 ---------------- */
+
+/** SVG 体积小且矢量无损，直接返回原文件（nativeImage 不能解码 SVG） */
 function readRaw(target: string): CacheItem | null {
   try {
     const st = fs.statSync(target)
-    if (!st.isFile()) return null
-    const ext = path.extname(target).slice(1).toLowerCase()
-    return {
-      data: fs.readFileSync(target),
-      contentType: ext === 'svg' ? 'image/svg+xml' : 'application/octet-stream',
-    }
+    if (!st.isFile() || st.size === 0) return null
+    return { data: fs.readFileSync(target), contentType: 'image/svg+xml' }
   } catch {
     return null
   }
 }
 
 /**
- * 生成缩略图。返回值可直接作为 HTTP 响应体。
- * 失败时返回 null，由调用方决定回退策略。
+ * 生成缩略图。失败返回 null，由协议层回退到系统关联图标。
+ * 不再有扩展名白名单：Windows Shell 能出图的格式（PSD/AI/PDF/INDD/CDR/视频…）都能出图。
  */
 async function buildThumbnail(target: string, size: number): Promise<CacheItem | null> {
   const ext = path.extname(target).slice(1).toLowerCase()
+  if (ext === 'svg') return readRaw(target)
 
-  if (RAW_EXTS.has(ext)) return readRaw(target)
+  try {
+    const st = fs.statSync(target)
+    if (!st.isFile() || st.size === 0 || st.size > MAX_FILE_BYTES) return null
+  } catch {
+    return null
+  }
 
-  // 1) 系统缩略图（Windows Shell / macOS QuickLook），最快且带系统缓存
+  // 1) Windows Shell 缩略图（系统缓存，最快）
   const fromShell = await withTimeout(
     nativeImage.createThumbnailFromPath(target, { width: size, height: size }),
     THUMB_TIMEOUT,
   )
   if (fromShell && !fromShell.isEmpty()) {
-    // 系统缩略图可能给了非正方形，按长边缩到 size 内即可
-    const resized =
-      fromShell.getSize().width > size || fromShell.getSize().height > size
-        ? fromShell.resize({ width: size, quality: 'good' })
-        : fromShell
-    return { data: resized.toPNG(), contentType: 'image/png' }
+    const dim = fromShell.getSize()
+    const img =
+      dim.width > size || dim.height > size ? fromShell.resize({ width: size, quality: 'good' }) : fromShell
+    return { data: img.toPNG(), contentType: 'image/png' }
   }
 
-  // 2) 回退：直接读原图再缩放（小图很快；超大图会慢，但有缓存兜底）
+  // 2) 回退：Electron 能直接解码的位图（PNG / JPG / BMP / WEBP…）
   const img = nativeImage.createFromPath(target)
   if (!img.isEmpty()) {
-    const resized = img.resize({ width: size, quality: 'good' })
-    return { data: resized.toPNG(), contentType: 'image/png' }
+    return { data: img.resize({ width: size, quality: 'good' }).toPNG(), contentType: 'image/png' }
   }
 
-  // 3) 再回退：原样返回（例如 Electron 不支持的格式）
-  return readRaw(target)
+  // 3) 确实没有缩略图 → 交给调用方回退系统图标
+  return null
 }
 
-/** 对外入口：带缓存 */
+/** 对外：LRU + 并发队列 + 同 key 合并 */
 export function getThumbnail(target: string, size = DEFAULT_SIZE): Promise<CacheItem | null> {
   const safeSize = Math.max(32, Math.min(MAX_SIZE, Math.round(size)))
   const key = `${target.toLowerCase()}@${safeSize}`
 
-  const hit = cacheGet(key)
+  const hit = lruGet(thumbCache, key)
   if (hit) return Promise.resolve(hit)
 
-  const running = inflight.get(key)
-  if (running) return running
+  const runningTask = thumbInflight.get(key)
+  if (runningTask) return runningTask
 
-  const task = buildThumbnail(target, safeSize)
+  const task = withSlot(() => buildThumbnail(target, safeSize))
     .then((item) => {
-      if (item) cacheSet(key, item)
+      if (item) lruSet(thumbCache, key, item, THUMB_CACHE_LIMIT)
       return item
     })
-    .finally(() => inflight.delete(key))
+    .finally(() => thumbInflight.delete(key))
 
-  inflight.set(key, task)
+  thumbInflight.set(key, task)
   return task
 }
 
-/** 供诊断/测试使用 */
-export function thumbCacheStats(): { size: number; limit: number } {
-  return { size: cache.size, limit: CACHE_LIMIT }
+/* ---------------- 系统关联图标（app.getFileIcon） ---------------- */
+
+async function buildFileIcon(target: string): Promise<CacheItem | null> {
+  try {
+    const img = await app.getFileIcon(target, { size: 'large' })
+    if (!img || img.isEmpty()) return null
+    return { data: img.toPNG(), contentType: 'image/png' }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 取文件在 Windows 中注册的真实关联图标。
+ * 先按扩展名命中（同类型图标一致），再按路径，最后才真正调系统接口。
+ * 失败也缓存 null，避免上百个无图标文件反复打系统 API。
+ */
+export function getFileIcon(target: string): Promise<CacheItem | null> {
+  const ext = path.extname(target).slice(1).toLowerCase()
+  const extKey = ext ? `ext:${ext}` : ''
+
+  if (extKey && iconByExt.has(extKey)) return Promise.resolve(iconByExt.get(extKey) ?? null)
+
+  const pathKey = target.toLowerCase()
+  if (iconByPath.has(pathKey)) {
+    const cached = iconByPath.get(pathKey) ?? null
+    if (cached && extKey) iconByExt.set(extKey, cached)
+    return Promise.resolve(cached)
+  }
+
+  return withSlot(() => buildFileIcon(target)).then((item) => {
+    if (extKey && iconByExt.size < 512) iconByExt.set(extKey, item)
+    if (iconByPath.size < 1024) iconByPath.set(pathKey, item)
+    return item
+  })
+}
+
+/** 诊断用：并发与缓存状态 */
+export function thumbCacheStats(): {
+  thumbs: number
+  thumbLimit: number
+  icons: number
+  running: number
+  queued: number
+} {
+  return {
+    thumbs: thumbCache.size,
+    thumbLimit: THUMB_CACHE_LIMIT,
+    icons: iconByExt.size,
+    running,
+    queued: waiting.length,
+  }
 }

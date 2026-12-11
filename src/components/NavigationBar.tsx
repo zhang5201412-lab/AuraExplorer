@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, ChevronUp, RefreshCw, Search, X, ChevronDown, Pin } from 'lucide-react'
 import { splitPath } from '../lib/format'
+import { useDirDropZone } from '../hooks/useDirDropZone'
 
 interface Props {
   path: string
@@ -19,6 +20,9 @@ interface Props {
   /** 当前目录是否可固定（「此电脑」虚拟视图不可固定） */
   canPin: boolean
   onPinClick: () => void
+  /** 拖拽投放：移动 / Ctrl 复制到该上级目录（v1.3.0） */
+  onDropInto: (paths: string[], dir: string, copy: boolean) => void
+  onDropFiles: (files: File[], dir: string | null) => void
 }
 
 /** 导航栏：前进/后退/上级/刷新 + 可编辑面包屑 + 实时搜索 */
@@ -37,7 +41,10 @@ export function NavigationBar({
   isPinned,
   canPin,
   onPinClick,
+  onDropInto,
+  onDropFiles,
 }: Props) {
+  const dropZone = useDirDropZone({ onDropInto, onDropFiles })
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(path)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -115,6 +122,7 @@ export function NavigationBar({
             onClick={() => setEditing(true)}
             title="点击空白处切换为输入框"
             ref={crumbBarRef}
+            {...dropZone.handlers}
           >
             {crumbs.map((crumb, i) => {
               const isLast = i === crumbs.length - 1
@@ -129,9 +137,13 @@ export function NavigationBar({
                       e.stopPropagation()
                       onNavigate(crumb.path)
                     }}
+                    {...(crumb.path ? { 'data-drop-dir': crumb.path } : {})}
                     // shrink-0 必需：否则深层路径会被挤成 0 宽而"消失"
                     className={[
                       'max-w-[180px] shrink-0 truncate rounded px-1.5 py-0.5 text-[12.5px] fluent-transition',
+                      dropZone.overDir && dropZone.overDir === crumb.path
+                        ? 'ring-2 ring-inset ring-aura-accent bg-aura-active'
+                        : '',
                       isLast
                         ? 'font-medium text-aura-text hover:bg-aura-hover'
                         : 'text-aura-text-2 hover:bg-aura-hover hover:text-aura-text',

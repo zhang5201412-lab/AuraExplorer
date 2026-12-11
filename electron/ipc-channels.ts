@@ -26,6 +26,8 @@ export const IPC = {
     trash: 'fs:trash',
     saveImage: 'fs:saveImage',
     thumbUrl: 'fs:thumbUrl',
+    iconUrl: 'fs:iconUrl',
+    startDrag: 'fs:startDrag',
   },
   store: {
     read: 'store:read',

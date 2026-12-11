@@ -2,51 +2,75 @@ import { useEffect, useState } from 'react'
 import { ImageOff } from 'lucide-react'
 
 /**
- * 图片缩略图单元格。
+ * 文件预览单元格（v1.3.0）。
  *
- * v1.1.0（BUG-016）：主进程已改为返回 256px 缩略图，这里按需请求接近显示尺寸的边长，
- * 并强制 `loading="lazy"` + `decoding="async"`，保证大目录滚动不阻塞主线程。
+ * 链路：
+ *   1. `aura-file://thumb/` —— Windows 原生缩略图（PSD / AI / PDF / INDD / CDR / 视频 全支持）
+ *   2. 无缩略图 → `aura-file://icon/` —— Windows 真实关联图标（不再是灰白方块）
+ *   3. 都失败 → lucide 占位
+ *
+ * 性能：
+ *   - `bucket` 固定请求档位，Ctrl+滚轮缩放不会重新请求主进程；
+ *   - `loading="lazy"` + `decoding="async"`，上百个 PSD 也不会同时解码。
  */
 export function Thumbnail({
   path,
   name,
+  isDirectory = false,
   size = 128,
   bucket: fixedBucket,
   rounded = true,
+  allowThumb = true,
 }: {
   path: string
   name: string
+  isDirectory?: boolean
   /** 显示边长（仅影响布局，不影响是否重新请求） */
   size?: number
-  /**
-   * 固定的缩略图请求档位（v1.2.1）。
-   * Ctrl+滚轮连续缩放时必须传固定值（如 256），
-   * 否则档位变化会触发新的主进程请求，破坏 60fps（BUG-023）。
-   */
+  /** 固定请求档位（Ctrl+滚轮缩放时保持稳定，避免重复请求主进程） */
   bucket?: number
   rounded?: boolean
+  /** small/medium 视图可只请求系统图标，省掉解码 */
+  allowThumb?: boolean
 }) {
   const [url, setUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
+  /** 当前 url 来源：缩略图 or 系统图标（系统图标只有 32px，不能拉伸到 200px） */
+  const [src, setSrc] = useState<'thumb' | 'icon'>('thumb')
 
-  // 未指定固定档位时向上取档：128 / 256 / 384，避免为 96px 显示去解码 512px 的图
   const bucket = fixedBucket ?? (size <= 128 ? 128 : size <= 256 ? 256 : 384)
 
   useEffect(() => {
     let alive = true
     setUrl(null)
     setFailed(false)
-    void window.aura.fs.thumbUrl(path, bucket).then((res) => {
+
+    const load = async () => {
+      if (allowThumb) {
+        const res = await window.aura.fs.thumbUrl(path, bucket)
+        if (!alive) return
+        if (res.ok) {
+          setSrc('thumb')
+          setUrl(res.data)
+          return
+        }
+      }
+      // 缩略图不可用（无 Shell 提供程序 / 非图片）→ 真实关联图标
+      const icon = await window.aura.fs.iconUrl(path)
       if (!alive) return
-      if (res.ok) setUrl(res.data)
-      else setFailed(true)
-    })
+      if (icon.ok) {
+        setSrc('icon')
+        setUrl(icon.data)
+      } else setFailed(true)
+    }
+
+    void load()
     return () => {
       alive = false
     }
-  }, [path, bucket])
+  }, [path, bucket, allowThumb])
 
-  if (failed) {
+  if (failed || isDirectory) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-aura-bg text-aura-text-3">
         <ImageOff size={22} />
@@ -66,12 +90,23 @@ export function Thumbnail({
       loading="lazy"
       decoding="async"
       draggable={false}
-      onError={() => setFailed(true)}
+      onError={async () => {
+        const icon = await window.aura.fs.iconUrl(path)
+        if (icon.ok && icon.data !== url) {
+          setSrc('icon')
+          setUrl(icon.data)
+        } else setFailed(true)
+      }}
       className={[
-        // Win11 缩略图永远完整显示（contain），不裁切照片边缘
-        'h-full w-full object-contain',
+        // 缩略图铺满并 contain；系统图标只有 32px，居中显示避免放大糊掉
+        src === 'icon' ? 'object-contain' : 'h-full w-full object-contain',
         rounded ? 'rounded-[4px]' : '',
       ].join(' ')}
+      style={
+        src === 'icon'
+          ? { width: Math.min(size, 64), height: Math.min(size, 64) }
+          : undefined
+      }
     />
   )
 }

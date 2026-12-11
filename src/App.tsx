@@ -37,6 +37,8 @@ import ToolboxPanel from './features/toolbox/ToolboxPanel'
 import BatchRenameDialog from './features/toolbox/BatchRenameDialog'
 import { type ToolDef, type ToolRunContext, getTool } from './features/toolbox/tool-registry'
 import { useToolbox } from './features/toolbox/useToolbox'
+import { isInside, normalizeDir, samePath } from './lib/drag-session'
+import { useDragOut } from './hooks/useDragOut'
 import {
   ICON_SIZE_MIN,
   ICON_SIZE_STEP,
@@ -255,6 +257,136 @@ export default function App() {
   }, [actions, active.path, browser])
 
   /** 打开常驻标签：校验路径 → 有效则导航，失效则友好提示 */
+  /* ---------------- 拖拽体系（v1.3.0 / BUG-025） ---------------- */
+
+  /** 把路径列表移入/复制到目标目录，带前置校验与结果提示 */
+  const moveOrCopy = useCallback(
+    async (paths: string[], targetDir: string, copy: boolean) => {
+      // 注意：不能用简单的去尾斜杠 —— 'D:\' 会退化成 'D:'，在 Node 里表示"当前盘当前目录"
+      const dir = normalizeDir(targetDir)
+      const list = paths.filter((p) => !samePath(p, dir))
+      if (list.length === 0) {
+        actions.toast('info', '源目录与目标目录相同，无需移动')
+        return
+      }
+
+      // 父文件夹拖进自己的子文件夹 → 静默拦截（主进程也会兜底拒绝）
+      const bad = list.filter((p) => isInside(dir, p))
+      if (bad.length > 0) {
+        actions.toast('info', '不能把文件夹移动到它自己的子文件夹里')
+        return
+      }
+
+      // 目标是当前目录时，等同"原地不动"
+      if (samePath(dir, active.path)) {
+        actions.toast('info', '已经在当前文件夹里了')
+        return
+      }
+
+      const res = copy
+        ? await window.aura.fs.copy(list, dir)
+        : await window.aura.fs.move(list, dir)
+
+      if (!res.ok) {
+        actions.toast('error', `操作失败：${res.error ?? '未知错误'}`)
+        return
+      }
+      // IPC 成功 ≠ 操作成功：transfer 会逐条失败并回传 failed[]（BUG-025 兜底）
+      const inner = res.data as { ok?: boolean; failed?: { reason?: string }[] } | undefined
+      if (inner && inner.ok === false) {
+        const reason = inner.failed?.[0]?.reason ?? '未知原因'
+        actions.toast('error', `操作失败：${reason}`)
+        return
+      }
+
+      const verb = copy ? '复制' : '移动'
+      actions.toast('success', `已${verb} ${list.length} 项到「${dir.split('\\').pop() || dir}」`)
+      browser.clearSelection()
+      browser.invalidateDir(dir)
+      await browser.reload()
+    },
+    [actions, active.path, browser],
+  )
+
+  /** 外部文件拖入（Windows 资源管理器 / 微信 / 桌面）→ 复制到目标目录 */
+  const dropExternalFiles = useCallback(
+    async (files: File[], dir: string | null) => {
+      const target = dir ?? active.path
+      if (!target) {
+        actions.toast('error', '请先打开一个文件夹')
+        return
+      }
+      const paths = files.map((f) => window.aura.fs.pathForFile(f)).filter((p): p is string => !!p)
+      if (paths.length === 0) {
+        actions.toast('error', '无法读取拖入文件的路径')
+        return
+      }
+      const res = await window.aura.fs.copy(paths, target)
+      if (!res.ok) {
+        actions.toast('error', `复制失败：${res.error ?? '未知错误'}`)
+        return
+      }
+      actions.toast('success', `已从外部复制 ${paths.length} 项到「${target.split('\\').pop() || target}」`)
+      browser.invalidateDir(target)
+      await browser.reload()
+    },
+    [actions, active.path, browser],
+  )
+
+  /** 拖出到外部程序（PS / AI / 微信 / 桌面）：越过窗口边界才触发 */
+  const handleDragOut = useCallback(
+    (paths: string[]) => {
+      void window.aura.fs.startDrag(paths).then((res) => {
+        if (!res.ok) actions.toast('error', `拖出失败：${res.error ?? '未知错误'}`)
+      })
+    },
+    [actions],
+  )
+  useDragOut(handleDragOut)
+
+  /**
+   * 整窗兜底：阻止 Chromium 默认「用浏览器打开拖入文件」，
+   * 避免用户落在状态栏/工具栏等非投放区时窗口被导航走。
+   */
+  useEffect(() => {
+    const prevent = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) e.preventDefault()
+    }
+    const onDrop = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) e.preventDefault()
+    }
+    window.addEventListener('dragover', prevent)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('dragover', prevent)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [])
+
+  /** 文件夹拖到快捷标签栏空白处 → 固定为新标签 */
+  const pinFoldersFromDrop = useCallback(
+    async (paths: string[]) => {
+      let added = 0
+      let duplicated = 0
+      for (const p of paths) {
+        const alias = p.replace(/[\\/]+$/, '').split('\\').filter(Boolean).pop() ?? p
+        const res = await pinned.add({ path: p, alias, color: 'blue' })
+        if (!res.ok) continue
+        if (res.duplicated) duplicated += 1
+        else added += 1
+      }
+      if (added > 0) actions.toast('success', `已固定 ${added} 个快捷标签`)
+      if (duplicated > 0) actions.toast('info', `${duplicated} 个文件夹已是快捷标签`)
+      if (added === 0 && duplicated === 0) actions.toast('error', '固定标签失败')
+    },
+    [pinned, actions],
+  )
+
+  /** 非文件夹拖到标签栏 → 明确禁止反馈 */
+  const rejectPinFromDrop = useCallback(() => {
+    actions.toast('info', '只有文件夹才能固定为快捷标签')
+  }, [actions])
+
   /**
    * 打开常驻标签（BUG-014 优化）。
    * 不再先发一次独立的 validate IPC，直接读目录；
@@ -765,6 +897,8 @@ export default function App() {
           if (pinned.activePin) openPinDialog(pinned.activePin.path, pinned.activePin)
           else openPinDialog()
         }}
+        onDropInto={(paths, dir, copy) => void moveOrCopy(paths, dir, copy)}
+        onDropFiles={(files, dir) => void dropExternalFiles(files, dir)}
       />
 
       <Toolbar
@@ -827,6 +961,9 @@ export default function App() {
           dragOverId={pinDragOverId}
           draggingId={pinDragId}
           onAddTag={() => openPinDialog()}
+          onFilesInto={(paths, dir, copy) => void moveOrCopy(paths, dir, copy)}
+          onPinFolders={(paths) => void pinFoldersFromDrop(paths)}
+          onRejectPin={rejectPinFromDrop}
         />
       )}
 
@@ -840,6 +977,8 @@ export default function App() {
               width={liveSidebarWidth ?? settings.sidebarWidth ?? 216}
               onNavigate={(p) => void browser.navigate(p)}
               onOpenToolbox={() => setToolboxOpen(true)}
+              onDropInto={(paths, dir, copy) => void moveOrCopy(paths, dir, copy)}
+              onDropFiles={(files, dir) => void dropExternalFiles(files, dir)}
             />
             <SidebarResizer
               width={liveSidebarWidth ?? settings.sidebarWidth ?? 216}
@@ -852,7 +991,11 @@ export default function App() {
           </>
         )}
 
-        <main ref={attachMain} className="flex min-w-0 flex-1 flex-col bg-white">
+        <main
+          ref={attachMain}
+          data-drop-dir={active.path || undefined}
+          className="flex min-w-0 flex-1 flex-col bg-white"
+        >
           {showThisPC ? (
             <ThisPCView drives={drives} onOpen={(p) => void browser.navigate(p)} />
           ) : (
@@ -874,6 +1017,9 @@ export default function App() {
               onRenameCommit={(entry, name) => void handleRenameCommit(entry, name)}
               onRenameCancel={() => browser.setRenaming(null)}
               onBlankContextMenu={(e) => openFileMenu(e, null)}
+              onDropInto={(paths, dir, copy) => void moveOrCopy(paths, dir, copy)}
+              onDropFiles={(files, dir) => void dropExternalFiles(files, dir)}
+              currentDir={active.path}
             />
           )}
 

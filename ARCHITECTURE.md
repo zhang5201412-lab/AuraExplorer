@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.2.1 |
+| 文档版本 | v1.3.0 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -906,6 +906,119 @@ sizeForPreset(key):   small 40 | medium 68 | large 116 | extraLarge 200
 - `break-words` + `text-center` 保证中英文混排整齐换行、不撑破卡片。
 - 选中态 `-webkit-line-clamp: none` + `overflow: visible`，卡片自然向下伸展。
 - 悬停 `title` 始终提供完整名称。
+
+---
+
+## 17. 拖拽体系（v1.3.0）
+
+### 17.1 三种拖拽互不干扰
+
+| 类型 | 触发 | 机制 |
+| --- | --- | --- |
+| 内部移动/复制 | 拖动视图项 | HTML5 DnD + `dragSession` 载荷 |
+| 拖入（外部→本应用） | 从资源管理器/微信拖入 | `webUtils.getPathForFile` → `fs:copy` |
+| 拖出（本应用→外部） | 指针越过窗口边界 | `webContents.startDrag` |
+
+**边界判定**：`useDragOut` 监听 `dragleave`（`relatedTarget` 为空）与 `mousemove`，
+坐标落在窗口外 2px 内才触发 `startDrag`；一旦触发即 `dragSession.end()`，
+内部投放自然失效。未越界时内部 DnD 不受影响。
+
+### 17.2 载荷与投放（事件委托）
+
+`src/lib/drag-session.ts`（模块级单例）：
+
+```ts
+interface DragPayload { paths: string[]; sourceDir: string; allDirectories: boolean; allFiles: boolean }
+dragSession.start / get / end
+registerDragResolver((entryPath, isSelected) => DragPayload)   // 由 FileList 注册
+```
+
+为什么单例：`dataTransfer.getData()` 在 `dragover` 阶段读不到，只能靠 `types.includes()`，
+拿不到「拖了哪些文件」。单例让任意目标在 dragover 时即可读到完整载荷。
+
+**为什么用 `registerDragResolver` 而不是把 `selected` 数组传给每张卡片**：
+卡片是 `React.memo`，透传新数组会让上百张卡片全部重渲染，破坏选择性能。
+
+`src/hooks/useDirDropZone.ts`：容器级 `dragenter/over/leave/drop`，
+用 `(e.target).closest('[data-drop-dir]')` 找目标目录。
+每个可投放元素只标一个 `data-drop-dir` 属性，不单独绑定事件。
+
+投放锚点分布：
+
+| 位置 | 锚点 |
+| --- | --- |
+| 文件夹卡片 / 行 | `data-drop-dir={entry.path}` |
+| 列表滚动容器与 `<main>` | `data-drop-dir={currentDir}`（空白处投放 → 同目录提示） |
+| 侧栏常用位置 / 盘符 | `data-drop-dir={folder.path}` / `X:\` |
+| 面包屑每一段 | `data-drop-dir={crumb.path}` |
+| 快捷标签 | `data-tag-dir={tab.path}`（多带一个属性以区分「固定」与「移入」） |
+
+### 17.3 目录归一化（踩过的坑）
+
+`'D:\'.replace(/[\\/]+$/,'')` → `'D:'`，而 Node 把 `'D:'` 解析为「该盘的当前工作目录」，
+导致拖到盘符根时文件被移进进程 CWD。统一用：
+
+```ts
+export function normalizeDir(p: string): string {
+  const t = p.replace(/\//g, '\\').replace(/[\\/]+$/, '')
+  if (/^[A-Za-z]:$/.test(t)) return `${t}\\`
+  return t
+}
+```
+
+### 17.4 跨盘移动
+
+`fs.renameSync` 跨卷抛 `EXDEV`，`transfer()` 捕获后降级为
+`fs.cpSync(递归) → fs.rmSync(源)`，语义等同文件管理器的「移动」。
+
+### 17.5 失败语义
+
+`transfer()` 返回 `OperationResult { ok, failed[] }`，而 IPC 信封也是 `IpcResult { ok }`。
+**两层都要判**：只判信封会把「全部条目被拦截」误判为成功（v1.3.0 修复）。
+
+---
+
+## 18. 缩略图与系统图标（v1.3.0）
+
+### 18.1 两条协议
+
+```
+aura-file://thumb/?p=<path>&s=256   缩略图（Windows Shell，全格式）
+aura-file://icon/?p=<path>          真实关联图标（app.getFileIcon）
+```
+
+`thumb` 失败时协议层**自动回退 icon** 并直接返回 PNG，
+所以前端只写一条 `<img>` 即可，不需要感知"有没有缩略图"。
+
+### 18.2 全格式不再走白名单
+
+v1.1 只允许 9 种图片扩展名，PSD/AI/PDF/INDD/CDR 一律 403（BUG-027）。
+现在安全边界改为：**路径存在 + 是普通文件 + 体积 ≤ 512MB**，不再按扩展名拦截。
+`SVG` 单独处理（矢量，直接回原文件，`nativeImage` 解不了）。
+
+### 18.3 并发与缓存（性能红线）
+
+| 项 | 值 |
+| --- | --- |
+| 并发上限 | **4**（超出排队，`acquireSlot/releaseSlot`） |
+| 缩略图 LRU | **300** |
+| 图标缓存 | 按扩展名 512 条 + 按路径 1024 条 |
+| 超时 | 2.5s（系统缩略图提供程序卡住时回退） |
+| 同 key 合并 | `thumbInflight` |
+
+`getFileIcon` 失败也缓存 `null`，避免大量无图标文件反复打系统 API。
+
+### 18.4 前端渲染
+
+| 视图 | 实现 |
+| --- | --- |
+| 大/超大图标 | `Thumbnail`（thumb → icon 自动回退） |
+| 小图标 | `FileTypeIcon`（只取系统图标，省解码） |
+| 详细信息 | `FileTypeIcon`（17px） |
+| 文件夹 | `FluentFolder`（Win11 明黄渐变立体） |
+
+系统图标在 Windows 上只有 32px，`Thumbnail` 记录来源，图标模式下限制为 ≤64px 居中，
+不拉伸到 200px，避免糊成一片。
 
 ---
 

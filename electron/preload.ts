@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from './ipc-channels'
 import type { AuraApi } from '../src/types/ipc'
 
@@ -30,6 +30,19 @@ const api: AuraApi = {
     saveImage: (defaultName, dataUrl) =>
       ipcRenderer.invoke(IPC.fs.saveImage, defaultName, dataUrl),
     thumbUrl: (path, size) => ipcRenderer.invoke(IPC.fs.thumbUrl, path, size),
+    iconUrl: (path) => ipcRenderer.invoke(IPC.fs.iconUrl, path),
+    startDrag: (paths) => ipcRenderer.invoke(IPC.fs.startDrag, paths),
+    /**
+     * 外部拖入时把 File 换成真实磁盘路径。
+     * Electron 32+ 移除了 File.path，必须走 webUtils.getPathForFile。
+     */
+    pathForFile: (file) => {
+      try {
+        return webUtils.getPathForFile(file)
+      } catch {
+        return ''
+      }
+    },
   },
   store: {
     read: (key) => ipcRenderer.invoke(IPC.store.read, key),

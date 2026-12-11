@@ -128,6 +128,12 @@ export interface AuraApi {
     trash: (paths: string[]) => Promise<IpcResult<OperationResult>>
     saveImage: (defaultName: string, dataUrl: string) => Promise<IpcResult<OperationResult>>
     thumbUrl: (path: string, size?: number) => Promise<IpcResult<string>>
+    /** 该文件在 Windows 中注册的真实关联图标 URL（v1.3.0） */
+    iconUrl: (path: string) => Promise<IpcResult<string>>
+    /** 把文件拖出到外部程序（PS / AI / 微信 / 桌面），v1.3.0 */
+    startDrag: (paths: string[]) => Promise<IpcResult<null>>
+    /** 外部拖入：把 DataTransfer 的 File 换成磁盘绝对路径（Electron 32+ 必须用 webUtils） */
+    pathForFile: (file: File) => string
   }
   store: {
     read: (key: string) => Promise<IpcResult<unknown>>

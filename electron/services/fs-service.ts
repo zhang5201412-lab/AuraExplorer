@@ -258,6 +258,14 @@ export async function readDir(dirPath: string): Promise<FileEntry[]> {
   })
 }
 
+/** child 是否等于 parent 或位于 parent 之内（大小写不敏感，Windows 语义） */
+export function isSameOrInside(child: string, parent: string): boolean {
+  const a = normalizePath(child).toLowerCase()
+  const b = normalizePath(parent).toLowerCase()
+  if (a === b) return true
+  return a.startsWith(b.endsWith('\\') ? b : `${b}\\`)
+}
+
 /** 目标目录内生成不冲突的名称：a.txt → a (1).txt */
 export function resolveConflictName(targetDir: string, name: string): string {
   const ext = path.extname(name)
@@ -331,12 +339,27 @@ function transfer(sources: string[], targetDir: string, mode: 'copy' | 'move'): 
         failed.push({ path: src, reason: '源与目标目录相同' })
         continue
       }
+      // 禁止把文件夹拖进它自己的子目录（改名后会形成环或直接失败）
+      if (isSameOrInside(targetInfo.resolved, info.resolved)) {
+        failed.push({ path: src, reason: '不能把文件夹移动到它自己的子文件夹里' })
+        continue
+      }
       const finalName = resolveConflictName(targetInfo.resolved, path.basename(info.resolved))
       const dest = path.join(targetInfo.resolved, finalName)
       if (mode === 'copy') {
         fs.cpSync(info.resolved, dest, { recursive: true, force: false, errorOnExist: true })
       } else {
-        fs.renameSync(info.resolved, dest)
+        try {
+          fs.renameSync(info.resolved, dest)
+        } catch (renameErr) {
+          // 跨盘（D: → H:）rename 会抛 EXDEV；文件管理器语义应降级为「复制后删源」
+          if ((renameErr as NodeJS.ErrnoException).code === 'EXDEV') {
+            fs.cpSync(info.resolved, dest, { recursive: true, force: false, errorOnExist: true })
+            fs.rmSync(info.resolved, { recursive: true, force: true })
+          } else {
+            throw renameErr
+          }
+        }
       }
     } catch (err) {
       failed.push({ path: src, reason: err instanceof Error ? err.message : String(err) })

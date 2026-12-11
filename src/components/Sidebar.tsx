@@ -1,4 +1,5 @@
 import { Wrench } from 'lucide-react'
+import { useDirDropZone } from '../hooks/useDirDropZone'
 import type { DriveInfo, KnownFolder } from '../types/ipc'
 import {
   IconDesktop,
@@ -17,6 +18,9 @@ interface Props {
   width: number
   onNavigate: (path: string) => void
   onOpenToolbox: () => void
+  /** 拖拽投放：移动 / Ctrl 复制到该目录（v1.3.0） */
+  onDropInto: (paths: string[], dir: string, copy: boolean) => void
+  onDropFiles: (files: File[], dir: string | null) => void
 }
 
 const FOLDER_ICONS: Record<string, React.ReactNode> = {
@@ -32,13 +36,24 @@ const FOLDER_ICONS: Record<string, React.ReactNode> = {
  *     容量条只保留在右侧「此电脑」主视图。
  *   - 宽度由外部传入，可拖拽调整。
  */
-export function Sidebar({ knownFolders, drives, currentPath, width, onNavigate, onOpenToolbox }: Props) {
+export function Sidebar({
+  knownFolders,
+  drives,
+  currentPath,
+  width,
+  onNavigate,
+  onOpenToolbox,
+  onDropInto,
+  onDropFiles,
+}: Props) {
   const isThisPC = !currentPath
+  const dropZone = useDirDropZone({ onDropInto, onDropFiles })
 
   return (
     <aside
       className="flex shrink-0 flex-col overflow-hidden border-r border-aura-divider bg-aura-bg"
       style={{ width }}
+      {...dropZone.handlers}
     >
       <div className="flex-1 overflow-y-auto px-1.5 py-2">
         <Section title="常用位置">
@@ -51,6 +66,8 @@ export function Sidebar({ knownFolders, drives, currentPath, width, onNavigate, 
               icon={FOLDER_ICONS[f.key]}
               label={f.label}
               active={normEq(currentPath, f.path)}
+              dropDir={f.path}
+              isDropOver={dropZone.overDir === f.path}
               onClick={() => onNavigate(f.path)}
             />
           ))}
@@ -78,8 +95,12 @@ export function Sidebar({ knownFolders, drives, currentPath, width, onNavigate, 
                 type="button"
                 onClick={() => onNavigate(`${d.letter}\\`)}
                 title={`${label} · 可用 ${formatGb(d.freeSize)} / 共 ${formatGb(d.totalSize)}`}
+                data-drop-dir={`${d.letter}\\`}
                 className={[
                   'flex h-8 w-full items-center gap-2.5 rounded-[6px] px-2.5 text-left fluent-transition',
+                  dropZone.overDir === `${d.letter}\\`
+                    ? 'ring-2 ring-inset ring-aura-accent bg-aura-active'
+                    : '',
                   active
                     ? 'bg-aura-select font-medium text-aura-text'
                     : 'text-aura-text-2 hover:bg-aura-hover-soft',
@@ -121,19 +142,26 @@ function SidebarItem({
   icon,
   label,
   active,
+  dropDir,
+  isDropOver = false,
   onClick,
 }: {
   icon: React.ReactNode
   label: string
   active: boolean
+  /** 作为拖拽投放目标的绝对目录（v1.3.0） */
+  dropDir?: string
+  isDropOver?: boolean
   onClick: () => void
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      {...(dropDir ? { 'data-drop-dir': dropDir } : {})}
       className={[
         'flex h-8 items-center gap-2.5 rounded-[6px] px-2.5 text-left text-[12.5px] fluent-transition',
+        isDropOver ? 'ring-2 ring-inset ring-aura-accent bg-aura-active' : '',
         active
           ? 'bg-aura-select font-medium text-aura-text'
           : 'text-aura-text-2 hover:bg-aura-hover-soft',
