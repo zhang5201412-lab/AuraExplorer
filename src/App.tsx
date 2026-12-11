@@ -29,11 +29,15 @@ import ContextMenu, { type ContextMenuState, type MenuItem } from './components/
 import ConfirmDialog, { type ConfirmState } from './components/ConfirmDialog'
 import ToastStack from './components/ToastStack'
 import PinDialog, { type PinDialogState } from './components/PinDialog'
+import QuickTagsBar from './components/QuickTagsBar'
+import SidebarResizer from './components/SidebarResizer'
+import { useSettings } from './hooks/useSettings'
 import CollageDialog, { pickCollageImages } from './features/collage/CollageDialog'
 import ToolboxPanel from './features/toolbox/ToolboxPanel'
 import BatchRenameDialog from './features/toolbox/BatchRenameDialog'
 import { type ToolDef, type ToolRunContext } from './features/toolbox/tool-registry'
 import { useToolbox } from './features/toolbox/useToolbox'
+import type { ViewMode } from './types/models'
 
 /**
  * 应用壳（M3）：Win11 Fluent 布局 + 自定义常驻文件夹标签
@@ -46,6 +50,9 @@ export default function App() {
 
   const browser = useBrowser(showHidden)
   const actions = useFileActions()
+  const { settings, setViewMode, patch: patchSettings, toggleSidebar, toggleTagsBar } = useSettings()
+  /** 拖拽中的临时宽度（松手才落盘） */
+  const [liveSidebarWidth, setLiveSidebarWidth] = useState<number | null>(null)
 
   const [knownFolders, setKnownFolders] = useState<KnownFolder[]>([])
   const [drives, setDrives] = useState<DriveInfo[]>([])
@@ -601,12 +608,28 @@ export default function App() {
           void handleNewFolder()
           return
         }
+        // Ctrl+B：显隐导航窗格（v1.1.0）
+        if (k === 'b' && !e.shiftKey) {
+          e.preventDefault()
+          toggleSidebar()
+          return
+        }
       }
     }
 
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selectedEntries, visibleEntries, active, actions, browser, requestDelete, handleOpen, handleNewFolder])
+  }, [
+    selectedEntries,
+    visibleEntries,
+    active,
+    actions,
+    browser,
+    requestDelete,
+    handleOpen,
+    handleNewFolder,
+    toggleSidebar,
+  ])
 
   const showThisPC = !active.path
 
@@ -618,17 +641,6 @@ export default function App() {
         onActivate={browser.activateTab}
         onClose={browser.closeTab}
         onNew={() => browser.openTab('')}
-        pinnedTabs={[...pinned.tabs].sort((a, b) => a.order - b.order)}
-        activePinId={pinned.activePin?.id ?? null}
-        invalidPinIds={pinned.invalidIds}
-        onPinOpen={(tab, newTab) => void openPinned(tab, newTab)}
-        onPinContextMenu={openPinMenu}
-        onPinDragStart={onPinDragStart}
-        onPinDragOver={onPinDragOver}
-        onPinDrop={onPinDrop}
-        onPinDragEnd={onPinDragEnd}
-        pinDragOverId={pinDragOverId}
-        pinDraggingId={pinDragId}
       />
 
       <NavigationBar
@@ -655,7 +667,7 @@ export default function App() {
       <Toolbar
         sortField={active.sortField}
         sortDirection={active.sortDirection}
-        viewMode={active.viewMode}
+        viewMode={settings.viewMode ?? 'large'}
         hasSelection={selectedEntries.length > 0}
         canPaste={actions.hasClipboard && !!active.path}
         canCreate={!!active.path}
@@ -669,7 +681,7 @@ export default function App() {
         onPaste={() => void actions.paste(active.path).then((ok) => ok && void browser.reload())}
         onDelete={requestDelete}
         onSort={(f: SortField) => browser.setSort(f)}
-        onViewMode={browser.setViewMode}
+        onViewMode={setViewMode as (v: ViewMode) => void}
         collageImageCount={collageImages.length}
         onCollage={openCollage}
         showCollageEntry={toolbox.isEnabled('collage')}
@@ -684,16 +696,52 @@ export default function App() {
           })
         }
         onOpenToolbox={() => setToolboxOpen(true)}
+        sidebarVisible={settings.sidebarVisible !== false}
+        tagsBarVisible={settings.tagsBarVisible !== false}
+        onToggleSidebar={toggleSidebar}
+        onToggleTagsBar={toggleTagsBar}
       />
 
-      <div className="flex min-h-0 flex-1">
-        <Sidebar
-          knownFolders={knownFolders}
-          drives={drives}
-          currentPath={active.path}
-          onNavigate={(p) => void browser.navigate(p)}
-          onOpenToolbox={() => setToolboxOpen(true)}
+      {/* 独立快捷标签栏（地址栏下方，浏览器书签栏位置） */}
+      {settings.tagsBarVisible !== false && (
+        <QuickTagsBar
+          tabs={[...pinned.tabs].sort((a, b) => a.order - b.order)}
+          activeId={pinned.activePin?.id ?? null}
+          invalidIds={pinned.invalidIds}
+          onCollapse={toggleTagsBar}
+          onOpen={(tab, newTab) => void openPinned(tab, newTab)}
+          onContextMenu={openPinMenu}
+          onDragStart={onPinDragStart}
+          onDragOver={onPinDragOver}
+          onDrop={onPinDrop}
+          onDragEnd={onPinDragEnd}
+          dragOverId={pinDragOverId}
+          draggingId={pinDragId}
+          onAddTag={() => openPinDialog()}
         />
+      )}
+
+      <div className="flex min-h-0 flex-1">
+        {settings.sidebarVisible !== false && (
+          <>
+            <Sidebar
+              knownFolders={knownFolders}
+              drives={drives}
+              currentPath={active.path}
+              width={liveSidebarWidth ?? settings.sidebarWidth ?? 216}
+              onNavigate={(p) => void browser.navigate(p)}
+              onOpenToolbox={() => setToolboxOpen(true)}
+            />
+            <SidebarResizer
+              width={liveSidebarWidth ?? settings.sidebarWidth ?? 216}
+              onResize={setLiveSidebarWidth}
+              onResizeEnd={(w) => {
+                setLiveSidebarWidth(null)
+                patchSettings({ sidebarWidth: w })
+              }}
+            />
+          </>
+        )}
 
         <main className="flex min-w-0 flex-1 flex-col bg-white">
           {showThisPC ? (
@@ -703,7 +751,7 @@ export default function App() {
               entries={visibleEntries}
               loading={active.loading}
               error={active.error}
-              viewMode={active.viewMode}
+              viewMode={settings.viewMode ?? 'large'}
               sortField={active.sortField}
               selected={active.selected}
               renamingPath={active.renamingPath}
@@ -724,7 +772,7 @@ export default function App() {
             totalSize={totalSize}
             selectedCount={selectedEntries.length}
             selectedEntries={selectedEntries}
-            viewMode={active.viewMode}
+            viewMode={settings.viewMode ?? 'large'}
             error={active.error}
           />
         </main>

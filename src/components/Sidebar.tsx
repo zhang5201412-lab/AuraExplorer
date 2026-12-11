@@ -1,29 +1,46 @@
-import { Monitor, Download, FileText, Image as ImageIcon, HardDrive, Laptop, Wrench } from 'lucide-react'
+import { Wrench } from 'lucide-react'
 import type { DriveInfo, KnownFolder } from '../types/ipc'
-import { formatSize } from '../lib/format'
+import {
+  IconDesktop,
+  IconDocuments,
+  IconDownload,
+  IconDrive,
+  IconPictures,
+  IconThisPC,
+} from './FluentIcons'
 
 interface Props {
   knownFolders: KnownFolder[]
   drives: DriveInfo[]
   currentPath: string
+  /** 侧栏宽度（由 App 通过设置注入，150~420） */
+  width: number
   onNavigate: (path: string) => void
   onOpenToolbox: () => void
 }
 
 const FOLDER_ICONS: Record<string, React.ReactNode> = {
-  desktop: <Monitor size={15} />,
-  downloads: <Download size={15} />,
-  documents: <FileText size={15} />,
-  pictures: <ImageIcon size={15} />,
+  desktop: <IconDesktop size={18} />,
+  downloads: <IconDownload size={18} />,
+  documents: <IconDocuments size={18} />,
+  pictures: <IconPictures size={18} />,
 }
 
-/** 左侧导航栏：常用位置 + 此电脑（动态盘符 + 容量条） */
-export function Sidebar({ knownFolders, drives, currentPath, onNavigate, onOpenToolbox }: Props) {
+/**
+ * 左侧导航栏（Win11 降噪，BUG-020 / BUG-021）：
+ *   - 盘符改为单行紧凑显示（彩色盘符图标 + 卷标/盘符），去掉双行容量文字与进度条；
+ *     容量条只保留在右侧「此电脑」主视图。
+ *   - 宽度由外部传入，可拖拽调整。
+ */
+export function Sidebar({ knownFolders, drives, currentPath, width, onNavigate, onOpenToolbox }: Props) {
   const isThisPC = !currentPath
 
   return (
-    <aside className="flex w-[216px] shrink-0 flex-col border-r border-aura-border bg-aura-bg">
-      <div className="flex-1 overflow-y-auto px-2 py-2">
+    <aside
+      className="flex shrink-0 flex-col overflow-hidden border-r border-aura-divider bg-aura-bg"
+      style={{ width }}
+    >
+      <div className="flex-1 overflow-y-auto px-1.5 py-2">
         <Section title="常用位置">
           {knownFolders.length === 0 && (
             <p className="px-2.5 py-1.5 text-[11.5px] text-aura-text-3">读取中…</p>
@@ -31,7 +48,7 @@ export function Sidebar({ knownFolders, drives, currentPath, onNavigate, onOpenT
           {knownFolders.map((f) => (
             <SidebarItem
               key={f.key}
-              icon={FOLDER_ICONS[f.key] ?? <FileText size={15} />}
+              icon={FOLDER_ICONS[f.key]}
               label={f.label}
               active={normEq(currentPath, f.path)}
               onClick={() => onNavigate(f.path)}
@@ -41,7 +58,7 @@ export function Sidebar({ knownFolders, drives, currentPath, onNavigate, onOpenT
 
         <Section title="此电脑">
           <SidebarItem
-            icon={<Laptop size={15} />}
+            icon={<IconThisPC size={18} />}
             label="此电脑"
             active={isThisPC}
             onClick={() => onNavigate('')}
@@ -51,45 +68,25 @@ export function Sidebar({ knownFolders, drives, currentPath, onNavigate, onOpenT
             <p className="px-2.5 py-1.5 text-[11.5px] text-aura-text-3">读取中…</p>
           )}
 
+          {/* 单行紧凑盘符：彩色图标 + 「本地磁盘 (C:)」 */}
           {drives.map((d) => {
-            const used = Math.max(0, d.totalSize - d.freeSize)
-            const ratio = d.totalSize > 0 ? Math.min(1, used / d.totalSize) : 0
-            // 已用超过 90% 显示警告色
-            const barColor =
-              ratio >= 0.9 ? 'bg-red-500' : ratio >= 0.75 ? 'bg-amber-500' : 'bg-aura-accent'
-
+            const active = normEq(currentPath, `${d.letter}\\`)
+            const label = compactDriveLabel(d)
             return (
               <button
                 key={d.letter}
                 type="button"
                 onClick={() => onNavigate(`${d.letter}\\`)}
-                title={`${d.label} · 可用 ${formatSize(d.freeSize) || '未知'} / 共 ${formatSize(d.totalSize) || '未知'}`}
+                title={`${label} · 可用 ${formatGb(d.freeSize)} / 共 ${formatGb(d.totalSize)}`}
                 className={[
-                  'group flex w-full items-start gap-2.5 rounded-fluent px-2.5 py-1.5 text-left fluent-transition',
-                  normEq(currentPath, `${d.letter}\\`) ? 'bg-aura-active' : 'hover:bg-aura-hover',
+                  'flex h-8 w-full items-center gap-2.5 rounded-[6px] px-2.5 text-left fluent-transition',
+                  active
+                    ? 'bg-aura-select font-medium text-aura-text'
+                    : 'text-aura-text-2 hover:bg-aura-hover-soft',
                 ].join(' ')}
               >
-                <HardDrive
-                  size={15}
-                  className={[
-                    'mt-[2px] shrink-0',
-                    normEq(currentPath, `${d.letter}\\`) ? 'text-aura-accent' : 'text-aura-text-2',
-                  ].join(' ')}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[12px] leading-tight text-aura-text">{d.letter}</div>
-                  <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-black/[0.08]">
-                    <div
-                      className={`h-full rounded-full ${barColor} transition-[width] duration-300`}
-                      style={{ width: `${Math.max(2, ratio * 100)}%` }}
-                    />
-                  </div>
-                  <div className="mt-0.5 truncate text-[10.5px] text-aura-text-3">
-                    {d.totalSize > 0
-                      ? `可用 ${formatSize(d.freeSize)} / ${formatSize(d.totalSize)}`
-                      : '容量未知'}
-                  </div>
-                </div>
+                <IconDrive size={18} letter={d.letter} className="shrink-0" />
+                <span className="truncate text-[12.5px]">{label}</span>
               </button>
             )
           })}
@@ -97,14 +94,14 @@ export function Sidebar({ knownFolders, drives, currentPath, onNavigate, onOpenT
       </div>
 
       {/* 底部工具箱入口 */}
-      <div className="border-t border-aura-border px-2 py-2">
+      <div className="border-t border-aura-divider px-1.5 py-2">
         <button
           type="button"
           onClick={onOpenToolbox}
-          className="flex h-7 w-full items-center gap-2 rounded-fluent px-1.5 text-[11.5px] text-aura-text-2 fluent-transition hover:bg-aura-hover hover:text-aura-accent"
+          className="flex h-8 w-full items-center gap-2.5 rounded-[6px] px-2.5 text-[12.5px] text-aura-text-2 fluent-transition hover:bg-aura-hover-soft hover:text-aura-accent"
         >
-          <Wrench size={13} />
-          <span>效率工具箱</span>
+          <Wrench size={15} />
+          <span className="truncate">效率工具箱</span>
         </button>
       </div>
     </aside>
@@ -136,18 +133,34 @@ function SidebarItem({
       type="button"
       onClick={onClick}
       className={[
-        'flex h-8 items-center gap-2.5 rounded-fluent px-2.5 text-left text-[12.5px] fluent-transition',
-        active ? 'bg-aura-active font-medium text-aura-text' : 'text-aura-text-2 hover:bg-aura-hover',
+        'flex h-8 items-center gap-2.5 rounded-[6px] px-2.5 text-left text-[12.5px] fluent-transition',
+        active
+          ? 'bg-aura-select font-medium text-aura-text'
+          : 'text-aura-text-2 hover:bg-aura-hover-soft',
       ].join(' ')}
     >
-      <span className={active ? 'shrink-0 text-aura-accent' : 'shrink-0 text-aura-text-2'}>{icon}</span>
+      <span className="flex shrink-0 items-center">{icon}</span>
       <span className="truncate">{label}</span>
     </button>
   )
 }
 
+/** 盘符单行标签：优先卷标，没有卷标则用「本地磁盘 (X:)」 */
+function compactDriveLabel(d: DriveInfo): string {
+  // label 形如 "本地磁盘 (C:)" 或 "数据盘 (D:)"
+  if (d.label && d.label.trim()) return d.label.trim()
+  return `本地磁盘 (${d.letter})`
+}
+
+/** 侧栏只显示可用容量，格式化为 GB/TB 一位小数 */
+function formatGb(bytes: number): string {
+  if (!bytes || bytes <= 0) return '未知'
+  const gb = bytes / 1024 ** 3
+  return gb >= 1024 ? `${(gb / 1024).toFixed(1)} TB` : `${gb.toFixed(1)} GB`
+}
+
 /** 路径相等比较（忽略末尾分隔符与大小写） */
-function normEq(a: string, b: string): boolean {
+export function normEq(a: string, b: string): boolean {
   const norm = (s: string) => s.replace(/[\\/]+$/, '').toLowerCase()
   return norm(a) === norm(b)
 }

@@ -125,6 +125,6 @@ export function registerFsHandlers(): void {
 
   ipcMain.handle(
     IPC.fs.thumbUrl,
-    wrap((_e, p: string): string => toThumbUrl(p)),
+    wrap((_e, p: string, size?: number): string => toThumbUrl(p, size ?? 256)),
   )
 }

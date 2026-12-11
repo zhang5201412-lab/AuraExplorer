@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.0.1 |
+| 文档版本 | v1.1.0 |
 | 最后更新 | 2026-12-10 |
 | 架构形态 | Electron 主进程 + Preload 桥 + React 渲染进程 |
 
@@ -143,6 +143,10 @@ AuraExplorer/
 │  │  ├─ RenameInput.tsx      # 行内重命名输入框
 │  │  ├─ FileGlyph.tsx        # 扩展名 → 图标与配色
 │  │  └─ Thumbnail.tsx        # aura-file 缩略图
+│  ├─ components/
+│  │  ├─ FluentIcons.tsx      # 彩色 SVG 图标体系（v1.1.0）
+│  │  ├─ QuickTagsBar.tsx     # 独立快捷标签栏 + » 溢出搜索
+│  │  └─ SidebarResizer.tsx   # 侧栏 4px 拖拽热区
 │  └─ features/
 │     ├─ collage/             # M4 一键图片拼图
 │     │  ├─ collage-renderer.ts   # 布局 + Canvas 绘制（纯函数）
@@ -294,7 +298,7 @@ type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: s
 
 ---
 
-## 4.6 拼图渲染引擎（渲染进程）
+## 4.7 拼图渲染引擎（渲染进程）
 
 文件：`src/features/collage/collage-renderer.ts`（纯函数，无 React 依赖）
 
@@ -462,7 +466,7 @@ isHidden = dirent.name.startsWith('.')            // Unix 习惯，零成本
 
 ---
 
-## 8. 自绘标题栏拖拽区域（BUG-015）
+## 4.9 自绘标题栏拖拽区域（BUG-015）
 
 `frame: false` 窗口能否拖动**完全由 `app-region` 决定**：Chromium 命中测试后
 把该区域交给系统当 `HTCAPTION`，JS 事件无法替代。
@@ -485,7 +489,7 @@ CSS 同时输出 `-webkit-app-region` 与 `app-region`，并加 `!important`，
 
 ---
 
-## 5. 打包与发布（M5）
+## 5. 打包与发布
 
 | 项 | 配置 |
 | --- | --- |
@@ -522,7 +526,7 @@ window created
 
 ---
 
-## 5. 数据结构
+## 6. 数据结构
 
 ### 5.1 文件条目 `FileEntry`
 
@@ -609,7 +613,7 @@ interface CollageOptions {
 
 ---
 
-## 6. 关键实现要点
+## 7. 关键实现要点
 
 ### 6.1 窗口外观（Win11 Fluent）
 
@@ -643,7 +647,7 @@ interface CollageOptions {
 
 ---
 
-## 7. 构建与产物
+## 8. 构建与产物
 
 | 命令 | 产物 | 说明 |
 | --- | --- | --- |
@@ -654,7 +658,7 @@ interface CollageOptions {
 
 ---
 
-## 8. 运行环境适配（环境变量）
+## 9. 运行环境适配（环境变量）
 
 主进程与开发脚本支持以下环境变量，用于适配受限桌面环境（远程桌面 / 虚拟机 / CI 沙箱）。
 **正常 Win11 桌面无需设置任何变量**，默认即开启硬件加速与完整沙箱。
@@ -672,7 +676,7 @@ interface CollageOptions {
 
 ---
 
-## 9. 风险与对策
+## 10. 风险与对策
 
 | 风险 | 影响 | 对策 |
 | --- | --- | --- |
@@ -681,6 +685,92 @@ interface CollageOptions {
 | 超长路径读写失败 | 深层目录不可用 | 主进程统一加 `\\?\` 前缀兜底（M2 实装） |
 | 大图拼图内存溢出 | 崩溃 | 限制单元格 ≤ 640、图片数 > 200 时提示分批 |
 | 回收站 API 在部分盘符不可用 | 删除失败 | 捕获异常并提示，不降级为永久删除 |
+
+---
+
+## 11. 缩略图与渲染性能（v1.1.0）
+
+### 9.1 主进程原生缩略图
+
+`electron/services/thumb-service.ts`
+
+```
+aura-file://thumb/?p=<path>&s=256
+        │
+        ├─ LRU 命中（200 张，键 = path@size）  → 直接返回 PNG（~0.1ms）
+        └─ 未命中
+             ├─ nativeImage.createThumbnailFromPath(path,{w,h})   ← Windows Shell 缩略图缓存
+             ├─ 失败 → nativeImage.createFromPath(path).resize()
+             └─ 再失败 → 原文件流（保证至少能显示）
+```
+
+- 2500ms 超时兜底：系统缩略图提供程序偶发卡死时不让请求悬挂。
+- 同 key 并发合并（`inflight` Map），避免同一张图被解码多次。
+- `Cache-Control: private, max-age=300`，渲染进程侧也少发请求。
+- 渲染进程按显示尺寸向上取档（128/256/384），不做「96px 显示解码 512px」的浪费。
+
+**为什么不用 sharp**：AGENTS 技术红线禁止原生编译依赖；`nativeImage` 是 Electron 内置能力，零额外产物。
+
+### 9.2 渲染性能隔离
+
+| 手段 | 位置 |
+| --- | --- |
+| `React.memo` 行/卡片 | `FileList.tsx` 的 `FileRow` / `FileCard` |
+| props 只传标量 + 稳定回调 | 选中变化只重绘变化项 |
+| `useMemo` 缓存格式化结果 | `describeType` / `formatDate` / `formatSize` |
+| `loading="lazy"` + `decoding="async"` | `Thumbnail.tsx` |
+| 盘符扫描只在初始化一次 | `App.tsx` 挂载时 `Promise.all([listKnownFolders, listDrives])` |
+
+---
+
+## 12. 视图模式与设置持久化（v1.1.0）
+
+`ViewMode = extraLarge | large | medium | small | details`（`VIEW_MODES` 定义尺寸/列宽/行数）。
+
+设置文件：`<userData>/data/settings.json`
+
+```json
+{ "version": 1, "viewMode": "large", "sidebarWidth": 240,
+  "sidebarVisible": true, "tagsBarVisible": true }
+```
+
+- `useSettings` 读取时与 `DEFAULT_SETTINGS` 合并 → 旧版本配置自动升级。
+- 写盘节流 200ms（拖拽调宽不会每像素一次 IPC）。
+- **StrictMode 陷阱**（BUG-022）：卸载清理必须用 `loadedRef` 守卫，
+  否则「挂载→卸载→再挂载」会用默认值覆盖用户配置。
+
+---
+
+## 13. 独立快捷标签栏（v1.1.0）
+
+常驻标签从标题栏迁出，置于地址栏下方（`QuickTagsBar.tsx`）。
+
+**溢出算法**
+
+```
+ResizeObserver 监听容器宽度
+  ↓
+逐个累加 itemRefs[i].offsetWidth + gap
+  ↓
+超出 (容器宽 - 44px 溢出按钮) 的进入 hiddenTabs
+  ↓
+hiddenTabs → » N 面板（搜索框覆盖全部标签）
+```
+
+- 所有标签都渲染（供测量），溢出的加 `opacity-0 absolute pointer-events-none`，
+  既保证测量准确又不产生视觉抖动。
+- 搜索范围是**全部标签**（不是只有溢出的），否则用户搜不到已经可见的标签。
+- 兼容既有 `pinned-tabs.json`，字段未变，旧数据零迁移。
+
+---
+
+## 14. 侧栏拖拽调宽（v1.1.0）
+
+`SidebarResizer.tsx`：4px 热区 + `pointerdown/move/up`（Pointer Events 比 mouse 更稳），
+拖拽中 `body` 禁用文本选中并强制 `col-resize` 光标，松手才落盘。
+范围 150~420px，双击恢复 216px。`Ctrl+B` 一键显隐。
+
+---
 
 ---
 

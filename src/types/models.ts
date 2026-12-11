@@ -40,8 +40,61 @@ export function pinColorValue(key: string): string {
   return PIN_COLORS.find((c) => c.key === key)?.value ?? PIN_COLORS[0].value
 }
 
-/** 视图模式 */
-export type ViewMode = 'list' | 'grid'
+/**
+ * 视图模式：对齐 Win11 资源管理器的 5 种视图（v1.1.0 / BUG-018）
+ * - details   详细信息（列表）
+ * - small     小图标（紧凑网格）
+ * - medium    中图标
+ * - large     大图标
+ * - extraLarge 超大图标
+ */
+export type ViewMode = 'details' | 'small' | 'medium' | 'large' | 'extraLarge'
+
+/** 视图模式的展示信息（顺序即「查看」菜单顺序） */
+export const VIEW_MODES: {
+  key: ViewMode
+  label: string
+  /** 图标边长 px */
+  iconSize: number
+  /** 网格最小列宽 px */
+  minCol: number
+  /** 名称最大显示行数 */
+  lines: 1 | 2 | 3
+}[] = [
+  { key: 'extraLarge', label: '超大图标', iconSize: 168, minCol: 208, lines: 2 },
+  { key: 'large', label: '大图标', iconSize: 96, minCol: 136, lines: 2 },
+  { key: 'medium', label: '中图标', iconSize: 56, minCol: 108, lines: 2 },
+  { key: 'small', label: '小图标', iconSize: 32, minCol: 178, lines: 1 },
+  { key: 'details', label: '详细信息', iconSize: 16, minCol: 0, lines: 1 },
+]
+
+export function viewMeta(mode: ViewMode) {
+  return VIEW_MODES.find((v) => v.key === mode) ?? VIEW_MODES[2]
+}
+
+/** 应用级设置（持久化于 data/settings.json） */
+export interface AppSettings {
+  version: number
+  /** 上次使用的视图模式 */
+  viewMode?: ViewMode
+  /** 左侧导航栏宽度 px（150~420） */
+  sidebarWidth?: number
+  /** 左侧导航栏是否显示 */
+  sidebarVisible?: boolean
+  /** 快捷标签栏是否展开 */
+  tagsBarVisible?: boolean
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  version: 1,
+  viewMode: 'large',
+  sidebarWidth: 216,
+  sidebarVisible: true,
+  tagsBarVisible: true,
+}
+
+export const SIDEBAR_MIN_WIDTH = 150
+export const SIDEBAR_MAX_WIDTH = 420
 
 /** 排序字段 */
 export type SortField = 'name' | 'modifiedAt' | 'type' | 'size'

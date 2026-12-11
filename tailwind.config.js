@@ -10,8 +10,16 @@ export default {
           surface: '#fbfbfb',
           card: '#ffffff',
           border: '#e5e5e5',
+          /** 更浅的分隔线（表头、卡片内分割） */
+          divider: '#ededed',
           hover: '#f0f0f0',
+          /** Win11 柔软悬浮态（列表行 / 命令栏按钮） */
+          'hover-soft': '#f2f8ff',
           active: '#e8f2fd',
+          /** Win11 选中态底色 */
+          select: '#cce8ff',
+          'select-alt': '#e5f3ff',
+          'select-border': '#99d1ff',
           accent: '#0067c0',
           'accent-hover': '#1975c5',
           text: '#1a1a1a',

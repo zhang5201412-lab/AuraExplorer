@@ -1,9 +1,9 @@
-import { useCallback, useRef } from 'react'
+import { memo, useCallback, useMemo, useRef } from 'react'
 import { AlertCircle, FolderOpen, Loader2, SearchX, ShieldAlert } from 'lucide-react'
 import type { FileEntry } from '../types/ipc'
-import type { SortField, ViewMode } from '../types/models'
+import { viewMeta, type SortField, type ViewMode } from '../types/models'
 import { describeType, formatDate, formatSize, isImage } from '../lib/format'
-import FileGlyph from './FileGlyph'
+import { FluentFileIcon } from './FluentIcons'
 import Thumbnail from './Thumbnail'
 import RenameInput from './RenameInput'
 
@@ -27,6 +27,12 @@ export interface FileListProps {
   onBlankContextMenu: (e: React.MouseEvent) => void
 }
 
+/**
+ * 文件列表 / 网格。
+ *
+ * 性能（BUG-017）：行与卡片拆成 memo 组件，props 只含必要标量与稳定回调，
+ * 选中单个文件时只有那一项重渲染，其余上百个节点被 memo 跳过。
+ */
 export function FileList(props: FileListProps) {
   const {
     entries,
@@ -96,16 +102,9 @@ export function FileList(props: FileListProps) {
     )
   }
 
-  const rowClick = (e: React.MouseEvent, entry: FileEntry) => {
-    e.stopPropagation()
-    onSelect(entry.path, e.ctrlKey || e.metaKey ? 'toggle' : 'single')
-  }
+  const meta = viewMeta(viewMode)
 
-  const rowDoubleClick = (entry: FileEntry) => {
-    onOpen(entry)
-  }
-
-  if (viewMode === 'list') {
+  if (viewMode === 'details') {
     return (
       <div
         ref={listRef}
@@ -114,7 +113,7 @@ export function FileList(props: FileListProps) {
         onContextMenu={(e) => onBlankContextMenu(e)}
       >
         {/* 表头 */}
-        <div className="sticky top-0 z-10 flex h-8 items-center border-b border-aura-border bg-white px-2 text-[11.5px] font-medium text-aura-text-2">
+        <div className="sticky top-0 z-10 flex h-8 items-center border-b border-aura-divider bg-white px-2 text-[11.5px] font-medium text-aura-text-2">
           <div className="min-w-0 flex-1 px-1.5">名称</div>
           <div className="w-[150px] shrink-0 px-1.5">修改日期</div>
           <div className="w-[110px] shrink-0 px-1.5">类型</div>
@@ -124,126 +123,227 @@ export function FileList(props: FileListProps) {
         </div>
 
         <div className="pb-2">
-          {entries.map((entry) => {
-            const isSel = selected.has(entry.path)
-            const isRenaming = renamingPath === entry.path
-            return (
-              <div
-                key={entry.path}
-                onMouseDown={(e) => rowClick(e, entry)}
-                onDoubleClick={() => rowDoubleClick(entry)}
-                onContextMenu={(e) => {
-                  e.stopPropagation()
-                  if (!selected.has(entry.path)) onSelect(entry.path, 'single')
-                  onContextMenu(e, entry)
-                }}
-                className={[
-                  'flex h-[30px] cursor-default items-center px-2 fluent-transition',
-                  isSel ? 'bg-aura-active' : 'hover:bg-aura-hover',
-                ].join(' ')}
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-                  <FileGlyph ext={entry.ext} isDirectory={entry.isDirectory} size={16} />
-                  {isRenaming ? (
-                    <RenameInput
-                      initial={entry.name}
-                      onCommit={(v) => onRenameCommit(entry, v)}
-                      onCancel={onRenameCancel}
-                    />
-                  ) : (
-                    <span
-                      className={[
-                        'truncate text-[12.5px]',
-                        isSel ? 'text-aura-text' : 'text-aura-text',
-                      ].join(' ')}
-                    >
-                      {entry.name}
-                    </span>
-                  )}
-                </div>
-                <div className="w-[150px] shrink-0 truncate px-1.5 text-[11.5px] text-aura-text-3">
-                  {formatDate(entry.modifiedAt)}
-                </div>
-                <div className="w-[110px] shrink-0 truncate px-1.5 text-[11.5px] text-aura-text-3">
-                  {describeType(entry)}
-                </div>
-                <div className="w-[90px] shrink-0 truncate px-1.5 text-right text-[11.5px] text-aura-text-3">
-                  {entry.isDirectory ? '' : formatSize(entry.size)}
-                </div>
-              </div>
-            )
-          })}
+          {entries.map((entry) => (
+            <FileRow
+              key={entry.path}
+              entry={entry}
+              isSelected={selected.has(entry.path)}
+              isRenaming={renamingPath === entry.path}
+              onOpen={onOpen}
+              onSelect={onSelect}
+              onContextMenu={onContextMenu}
+              onRenameCommit={onRenameCommit}
+              onRenameCancel={onRenameCancel}
+            />
+          ))}
         </div>
       </div>
     )
   }
 
-  // 大图标视图
+  // 图标类视图（extraLarge / large / medium / small）
   return (
     <div
       ref={listRef}
-      className="flex-1 overflow-auto bg-white p-3"
+      className={[
+        'flex-1 overflow-auto bg-white',
+        viewMode === 'small' ? 'p-2' : 'p-4',
+      ].join(' ')}
       onMouseDown={handleBlankMouseDown}
       onContextMenu={(e) => onBlankContextMenu(e)}
     >
       <div
-        className="grid gap-1"
-        style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))' }}
+        className={viewMode === 'small' ? 'grid gap-0.5' : 'grid gap-1.5'}
+        style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${meta.minCol}px, 1fr))` }}
       >
-        {entries.map((entry) => {
-          const isSel = selected.has(entry.path)
-          const isRenaming = renamingPath === entry.path
-          const showThumb = !entry.isDirectory && isImage(entry.ext)
-
-          return (
-            <div
-              key={entry.path}
-              onMouseDown={(e) => rowClick(e, entry)}
-              onDoubleClick={() => rowDoubleClick(entry)}
-              onContextMenu={(e) => {
-                e.stopPropagation()
-                if (!selected.has(entry.path)) onSelect(entry.path, 'single')
-                onContextMenu(e, entry)
-              }}
-              className={[
-                'flex cursor-default flex-col items-center gap-1.5 rounded-fluent p-2 fluent-transition',
-                isSel
-                  ? 'bg-aura-active ring-1 ring-aura-accent/40'
-                  : 'hover:bg-aura-hover',
-              ].join(' ')}
-            >
-              {/* 图标 / 缩略图容器 */}
-              <div className="flex h-[76px] w-[76px] items-center justify-center overflow-hidden rounded-md">
-                {showThumb ? (
-                  <Thumbnail path={entry.path} name={entry.name} size={76} />
-                ) : (
-                  <FileGlyph ext={entry.ext} isDirectory={entry.isDirectory} size={40} />
-                )}
-              </div>
-
-              {isRenaming ? (
-                <div className="w-full">
-                  <RenameInput
-                    initial={entry.name}
-                    onCommit={(v) => onRenameCommit(entry, v)}
-                    onCancel={onRenameCancel}
-                  />
-                </div>
-              ) : (
-                <span
-                  className="line-clamp-2 w-full break-all text-center text-[11.5px] leading-tight text-aura-text"
-                  title={entry.name}
-                >
-                  {entry.name}
-                </span>
-              )}
-            </div>
-          )
-        })}
+        {entries.map((entry) => (
+          <FileCard
+            key={entry.path}
+            entry={entry}
+            viewMode={viewMode}
+            isSelected={selected.has(entry.path)}
+            isRenaming={renamingPath === entry.path}
+            onOpen={onOpen}
+            onSelect={onSelect}
+            onContextMenu={onContextMenu}
+            onRenameCommit={onRenameCommit}
+            onRenameCancel={onRenameCancel}
+          />
+        ))}
       </div>
     </div>
   )
 }
+
+/* ---------------- 行 / 卡片（memo 隔离） ---------------- */
+
+interface ItemProps {
+  entry: FileEntry
+  isSelected: boolean
+  isRenaming: boolean
+  onOpen: (entry: FileEntry) => void
+  onSelect: (path: string, mode: 'single' | 'toggle') => void
+  onContextMenu: (e: React.MouseEvent, entry: FileEntry | null) => void
+  onRenameCommit: (entry: FileEntry, name: string) => void
+  onRenameCancel: () => void
+}
+
+/** Win11 冰蓝选中态（BUG-021） */
+const SELECTED_CLS =
+  'bg-aura-select ring-1 ring-inset ring-aura-select-border'
+const HOVER_CLS = 'hover:bg-aura-hover-soft'
+
+const FileRow = memo(function FileRow({
+  entry,
+  isSelected,
+  isRenaming,
+  onOpen,
+  onSelect,
+  onContextMenu,
+  onRenameCommit,
+  onRenameCancel,
+}: ItemProps) {
+  const typeText = useMemo(() => describeType(entry), [entry])
+  const dateText = useMemo(() => formatDate(entry.modifiedAt), [entry.modifiedAt])
+  const sizeText = useMemo(() => (entry.isDirectory ? '' : formatSize(entry.size)), [entry])
+
+  return (
+    <div
+      onMouseDown={(e) => {
+        e.stopPropagation()
+        onSelect(entry.path, e.ctrlKey || e.metaKey ? 'toggle' : 'single')
+      }}
+      onDoubleClick={() => onOpen(entry)}
+      onContextMenu={(e) => {
+        e.stopPropagation()
+        if (!isSelected) onSelect(entry.path, 'single')
+        onContextMenu(e, entry)
+      }}
+      className={[
+        'flex h-[30px] cursor-default items-center px-2 fluent-transition',
+        isSelected ? SELECTED_CLS : HOVER_CLS,
+      ].join(' ')}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
+        <FluentFileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={17} className="shrink-0" />
+        {isRenaming ? (
+          <RenameInput
+            initial={entry.name}
+            onCommit={(v) => onRenameCommit(entry, v)}
+            onCancel={onRenameCancel}
+          />
+        ) : (
+          <span className="truncate text-[12.5px] text-aura-text">{entry.name}</span>
+        )}
+      </div>
+      <div className="w-[150px] shrink-0 truncate px-1.5 text-[11.5px] text-aura-text-3">
+        {dateText}
+      </div>
+      <div className="w-[110px] shrink-0 truncate px-1.5 text-[11.5px] text-aura-text-3">
+        {typeText}
+      </div>
+      <div className="w-[90px] shrink-0 truncate px-1.5 text-right text-[11.5px] text-aura-text-3">
+        {sizeText}
+      </div>
+    </div>
+  )
+})
+
+const FileCard = memo(function FileCard({
+  entry,
+  viewMode,
+  isSelected,
+  isRenaming,
+  onOpen,
+  onSelect,
+  onContextMenu,
+  onRenameCommit,
+  onRenameCancel,
+}: ItemProps & { viewMode: ViewMode }) {
+  const meta = viewMeta(viewMode)
+  const compact = viewMode === 'small'
+  const showThumb = !entry.isDirectory && isImage(entry.ext)
+  const iconSize = compact ? 32 : Math.round(meta.iconSize * (viewMode === 'medium' ? 1 : 1))
+
+  return (
+    <div
+      onMouseDown={(e) => {
+        e.stopPropagation()
+        onSelect(entry.path, e.ctrlKey || e.metaKey ? 'toggle' : 'single')
+      }}
+      onDoubleClick={() => onOpen(entry)}
+      onContextMenu={(e) => {
+        e.stopPropagation()
+        if (!isSelected) onSelect(entry.path, 'single')
+        onContextMenu(e, entry)
+      }}
+      className={[
+        'flex cursor-default rounded-fluent fluent-transition',
+        compact ? 'items-center gap-2 px-1.5 py-1' : 'flex-col items-center gap-2 p-2',
+        isSelected ? SELECTED_CLS : HOVER_CLS,
+      ].join(' ')}
+    >
+      {/* 图标 / 缩略图 */}
+      <div
+        className={[
+          'flex shrink-0 items-center justify-center overflow-hidden',
+          compact ? 'h-8 w-8' : '',
+        ].join(' ')}
+        style={compact ? undefined : { width: meta.iconSize, height: meta.iconSize }}
+      >
+        {showThumb ? (
+          <Thumbnail
+            path={entry.path}
+            name={entry.name}
+            size={meta.iconSize}
+            rounded={viewMode !== 'extraLarge'}
+          />
+        ) : (
+          <FluentFileIcon
+            ext={entry.ext}
+            isDirectory={entry.isDirectory}
+            size={iconSize}
+            className="shrink-0"
+          />
+        )}
+      </div>
+
+      {isRenaming ? (
+        <div className={compact ? 'min-w-0 flex-1' : 'w-full'}>
+          <RenameInput
+            initial={entry.name}
+            onCommit={(v) => onRenameCommit(entry, v)}
+            onCancel={onRenameCancel}
+          />
+        </div>
+      ) : (
+        <span
+          className={[
+            'text-aura-text',
+            compact
+              ? 'min-w-0 flex-1 truncate text-[11.5px]'
+              : 'w-full break-all text-center leading-tight',
+            !compact && viewMode === 'extraLarge' ? 'text-[12px]' : '',
+            !compact && viewMode !== 'extraLarge' ? 'text-[11.5px]' : '',
+          ].join(' ')}
+          style={
+            compact
+              ? undefined
+              : {
+                  display: '-webkit-box',
+                  WebkitLineClamp: meta.lines,
+                  WebkitBoxOrient: 'vertical' as const,
+                  overflow: 'hidden',
+                }
+          }
+          title={entry.name}
+        >
+          {entry.name}
+        </span>
+      )}
+    </div>
+  )
+})
 
 function StateBox({
   icon,

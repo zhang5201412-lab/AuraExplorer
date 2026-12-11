@@ -7,32 +7,33 @@ import {
   ClipboardPaste,
   Trash2,
   ArrowDownUp,
-  List,
-  LayoutGrid,
   Check,
   Images,
   Palette,
   Wrench,
   Eye,
   EyeOff,
+  LayoutGrid,
+  PanelLeft,
+  ChevronDown,
+  Tags,
 } from 'lucide-react'
-import type { SortField, SortDirection, ViewMode } from '../types/models'
+import { VIEW_MODES, type SortField, type SortDirection, type ViewMode } from '../types/models'
 
 interface Props {
   sortField: SortField
   sortDirection: SortDirection
   viewMode: ViewMode
-  /** 无选中项时禁用重命名/复制/剪切/删除 */
   hasSelection: boolean
   canPaste: boolean
   canCreate: boolean
-  /** 当前目录是否有可拼图图片 */
   collageImageCount: number
-  /** 工具箱开关决定快捷入口是否显示 */
   showCollageEntry: boolean
   showRenameEntry: boolean
-  /** 隐藏文件显示状态 */
   showHidden: boolean
+  /** 侧栏与快捷标签栏的显隐状态 */
+  sidebarVisible: boolean
+  tagsBarVisible: boolean
   onNewFolder: () => void
   onRename: () => void
   onCopy: () => void
@@ -45,16 +46,14 @@ interface Props {
   onBatchRename: () => void
   onToggleHidden: () => void
   onOpenToolbox: () => void
+  onToggleSidebar: () => void
+  onToggleTagsBar: () => void
 }
 
-const SORT_LABELS: { field: SortField; label: string }[] = [
-  { field: 'name', label: '名称' },
-  { field: 'modifiedAt', label: '修改日期' },
-  { field: 'type', label: '类型' },
-  { field: 'size', label: '大小' },
-]
-
-/** 快捷操作工具栏 */
+/**
+ * 顶部命令栏（Win11 轻量化）：无边框图标+文字，hover 才浮现浅灰圆角底（BUG-021）。
+ * 视图切换改为「查看 ▾」下拉，含 5 种 Win11 视图（BUG-018）。
+ */
 export function Toolbar({
   sortField,
   sortDirection,
@@ -66,6 +65,8 @@ export function Toolbar({
   showCollageEntry,
   showRenameEntry,
   showHidden,
+  sidebarVisible,
+  tagsBarVisible,
   onNewFolder,
   onRename,
   onCopy,
@@ -78,122 +79,151 @@ export function Toolbar({
   onBatchRename,
   onToggleHidden,
   onOpenToolbox,
+  onToggleSidebar,
+  onToggleTagsBar,
 }: Props) {
+  const current = VIEW_MODES.find((v) => v.key === viewMode) ?? VIEW_MODES[3]
+
   return (
-    <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-aura-border bg-aura-surface px-2">
-      {/* 一键拼图：受工具箱开关控制 */}
-      {showCollageEntry && (
-        <button
-          type="button"
-          onClick={onCollage}
-          title={
-            collageImageCount > 0
-              ? `一键拼图（当前文件夹 ${collageImageCount} 张图片）`
-              : '一键拼图（当前文件夹没有图片）'
-          }
-          className="mr-1 flex h-8 items-center gap-1.5 rounded-fluent border border-aura-accent/35 bg-aura-active px-2.5 text-[12px] font-medium text-aura-accent fluent-transition hover:border-aura-accent/60 hover:bg-aura-active/70"
-        >
-          <Images size={15} strokeWidth={2} />
-          <span>一键拼图</span>
-          {collageImageCount > 0 && (
-            <span className="rounded-full bg-white/70 px-1.5 py-px text-[10px] text-aura-accent">
-              {collageImageCount}
-            </span>
-          )}
-        </button>
-      )}
-
-      {/* 批量重命名：受工具箱开关控制 */}
-      {showRenameEntry && (
-        <button
-          type="button"
-          onClick={onBatchRename}
-          title="批量重命名选中文件"
-          className="mr-1 flex h-8 items-center gap-1.5 rounded-fluent border border-aura-border bg-white px-2.5 text-[12px] text-aura-text-2 fluent-transition hover:border-aura-accent/40 hover:bg-aura-active hover:text-aura-accent"
-        >
-          <Palette size={14} strokeWidth={2} />
-          <span>批量重命名</span>
-        </button>
-      )}
-
-      {(showCollageEntry || showRenameEntry) && <Divider />}
-
-      <ToolButton label="新建文件夹 (Ctrl+Shift+N)" disabled={!canCreate} onClick={onNewFolder}>
-        <FolderPlus size={16} />
-      </ToolButton>
+    <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-aura-divider bg-aura-surface px-2">
+      {/* 侧栏显隐 */}
+      <CmdButton
+        label={`${sidebarVisible ? '隐藏' : '显示'}导航窗格 (Ctrl+B)`}
+        active={sidebarVisible}
+        onClick={onToggleSidebar}
+      >
+        <PanelLeft size={16} />
+      </CmdButton>
 
       <Divider />
 
-      <ToolButton label="重命名 (F2)" disabled={!hasSelection} onClick={onRename}>
-        <Pencil size={15} />
-      </ToolButton>
-      <ToolButton label="复制 (Ctrl+C)" disabled={!hasSelection} onClick={onCopy}>
-        <Copy size={15} />
-      </ToolButton>
-      <ToolButton label="剪切 (Ctrl+X)" disabled={!hasSelection} onClick={onCut}>
-        <Scissors size={15} />
-      </ToolButton>
-      <ToolButton label="粘贴 (Ctrl+V)" disabled={!canPaste} onClick={onPaste}>
-        <ClipboardPaste size={15} />
-      </ToolButton>
-      <ToolButton label="删除 (Delete) · 移至回收站" disabled={!hasSelection} onClick={onDelete} danger>
-        <Trash2 size={15} />
-      </ToolButton>
+      <CmdButton label="新建文件夹 (Ctrl+Shift+N)" disabled={!canCreate} onClick={onNewFolder}>
+        <FolderPlus size={16} />
+      </CmdButton>
+      <CmdButton label="重命名 (F2)" disabled={!hasSelection} onClick={onRename}>
+        <Pencil size={16} />
+      </CmdButton>
+      <CmdButton label="复制 (Ctrl+C)" disabled={!hasSelection} onClick={onCopy}>
+        <Copy size={16} />
+      </CmdButton>
+      <CmdButton label="剪切 (Ctrl+X)" disabled={!hasSelection} onClick={onCut}>
+        <Scissors size={16} />
+      </CmdButton>
+      <CmdButton label="粘贴 (Ctrl+V)" disabled={!canPaste} onClick={onPaste}>
+        <ClipboardPaste size={16} />
+      </CmdButton>
+      <CmdButton label="删除（移至回收站）(Delete)" disabled={!hasSelection} onClick={onDelete}>
+        <Trash2 size={16} />
+      </CmdButton>
+
+      <Divider />
+
+      {/* 一键拼图：受工具箱开关控制，轻量化无外框 */}
+      {showCollageEntry && (
+        <CmdButton
+          label={`一键拼图（当前文件夹 ${collageImageCount} 张图片）`}
+          onClick={onCollage}
+          accent
+        >
+          <Images size={16} />
+          <span className="text-[12px]">拼图</span>
+          {collageImageCount > 0 && (
+            <span className="rounded-full bg-aura-accent/10 px-1.5 text-[10px] font-medium text-aura-accent">
+              {collageImageCount}
+            </span>
+          )}
+        </CmdButton>
+      )}
+
+      {showRenameEntry && (
+        <CmdButton label="批量重命名选中文件" onClick={onBatchRename}>
+          <Palette size={16} />
+          <span className="text-[12px]">重命名</span>
+        </CmdButton>
+      )}
 
       <div className="flex-1" />
 
-      {/* 隐藏文件开关 */}
-      <button
-        type="button"
-        onClick={onToggleHidden}
-        aria-pressed={showHidden}
-        title={showHidden ? '当前显示隐藏文件，点击隐藏' : '当前不显示隐藏文件，点击显示'}
-        className={[
-          'flex h-8 items-center gap-1.5 rounded-fluent border px-2.5 text-[12px] fluent-transition',
-          showHidden
-            ? 'border-aura-accent/40 bg-aura-active text-aura-accent'
-            : 'border-aura-border bg-white text-aura-text-2 hover:bg-aura-hover',
-        ].join(' ')}
+      {/* 快捷标签栏显隐 */}
+      <CmdButton
+        label={`${tagsBarVisible ? '收起' : '展开'}快捷标签栏`}
+        active={tagsBarVisible}
+        onClick={onToggleTagsBar}
       >
-        {showHidden ? <Eye size={14} /> : <EyeOff size={14} />}
-        <span>{showHidden ? '显示隐藏项' : '隐藏项'}</span>
-      </button>
+        <Tags size={16} />
+      </CmdButton>
 
-      {/* 效率工具箱入口 */}
-      <button
-        type="button"
-        onClick={onOpenToolbox}
-        title="效率工具箱：管理内置工具与快捷入口"
-        className="flex h-8 items-center gap-1.5 rounded-fluent border border-aura-border bg-white px-2.5 text-[12px] text-aura-text fluent-transition hover:border-aura-accent/40 hover:bg-aura-active hover:text-aura-accent"
+      {/* 隐藏文件开关 */}
+      <CmdButton
+        label={showHidden ? '当前显示隐藏文件，点击隐藏' : '当前不显示隐藏文件，点击显示'}
+        active={showHidden}
+        onClick={onToggleHidden}
       >
-        <Wrench size={14} strokeWidth={2} />
-        <span>工具箱</span>
-      </button>
+        {showHidden ? <Eye size={16} /> : <EyeOff size={16} />}
+      </CmdButton>
+
+      <CmdButton label="效率工具箱：管理内置工具与快捷入口" onClick={onOpenToolbox}>
+        <Wrench size={16} />
+        <span className="text-[12px]">工具箱</span>
+      </CmdButton>
 
       <Divider />
 
       <SortMenu field={sortField} direction={sortDirection} onSort={onSort} />
 
-      <Divider />
-
-      <div className="flex items-center rounded-fluent border border-aura-border bg-white p-0.5">
-        <ViewToggle
-          active={viewMode === 'list'}
-          label="详细信息列表视图"
-          onClick={() => onViewMode('list')}
-        >
-          <List size={14} />
-        </ViewToggle>
-        <ViewToggle
-          active={viewMode === 'grid'}
-          label="大图标视图"
-          onClick={() => onViewMode('grid')}
-        >
-          <LayoutGrid size={14} />
-        </ViewToggle>
-      </div>
+      {/* 查看 ▾ 下拉 */}
+      <ViewMenu value={viewMode} onChange={onViewMode} label={current.label} />
     </div>
   )
+}
+
+/* ---------------- 基础按钮 ---------------- */
+
+function CmdButton({
+  label,
+  onClick,
+  disabled = false,
+  active = false,
+  accent = false,
+  children,
+}: {
+  label: string
+  onClick: () => void
+  disabled?: boolean
+  active?: boolean
+  accent?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={[
+        'flex h-8 items-center gap-1.5 rounded-[6px] px-2 fluent-transition',
+        active ? 'bg-aura-active text-aura-accent' : 'text-aura-text-2 hover:bg-aura-hover',
+        accent && !active ? 'text-aura-accent' : '',
+        disabled ? 'cursor-default opacity-35 hover:bg-transparent' : '',
+      ].join(' ')}
+    >
+      {children}
+    </button>
+  )
+}
+
+function Divider() {
+  return <div className="mx-1 h-4 w-px shrink-0 bg-aura-border" />
+}
+
+/* ---------------- 排序菜单 ---------------- */
+
+const SORT_LABELS: Record<SortField, string> = {
+  name: '名称',
+  modifiedAt: '修改日期',
+  type: '类型',
+  size: '大小',
 }
 
 function SortMenu({
@@ -207,125 +237,142 @@ function SortMenu({
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  const current = SORT_LABELS.find((s) => s.field === field)
 
   useEffect(() => {
     if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    const onDoc = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false)
     }
-    document.addEventListener('mousedown', onDown, true)
-    return () => document.removeEventListener('mousedown', onDown, true)
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
   }, [open])
 
   return (
     <div ref={ref} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
         title="排序方式"
-        className="flex h-8 items-center gap-1.5 rounded-fluent border border-aura-border bg-white px-2.5 text-[12px] text-aura-text fluent-transition hover:bg-aura-hover"
+        onClick={() => setOpen((v) => !v)}
+        className="flex h-8 items-center gap-1.5 rounded-[6px] px-2 text-[12px] text-aura-text-2 fluent-transition hover:bg-aura-hover"
       >
-        <ArrowDownUp size={13} className="text-aura-text-2" />
-        <span className="text-aura-text-2">{current?.label ?? '排序'}</span>
+        <ArrowDownUp size={14} />
+        <span>{SORT_LABELS[field]}</span>
         <span className="text-[10px] text-aura-text-3">{direction === 'asc' ? '↑' : '↓'}</span>
       </button>
 
       {open && (
-        <div className="absolute right-0 top-9 z-40 min-w-[168px] rounded-fluent-lg border border-aura-border bg-white p-1 shadow-fluent-pop animate-menu-in">
-          {SORT_LABELS.map((s) => (
+        <div className="absolute right-0 top-[34px] z-50 w-[168px] overflow-hidden rounded-fluent-lg border border-aura-border bg-white py-1 shadow-fluent-pop animate-menu-in">
+          {(Object.keys(SORT_LABELS) as SortField[]).map((f) => (
             <button
-              key={s.field}
+              key={f}
               type="button"
               onClick={() => {
-                onSort(s.field)
+                onSort(f)
                 setOpen(false)
               }}
-              className="flex w-full items-center gap-2 rounded-fluent px-2.5 py-[7px] text-left text-[12.5px] text-aura-text fluent-transition hover:bg-aura-hover"
+              className="flex h-8 w-full items-center gap-2 px-3 text-left text-[12.5px] text-aura-text fluent-transition hover:bg-aura-hover"
             >
-              <span className="flex h-4 w-4 items-center justify-center">
-                {field === s.field && <Check size={12} className="text-aura-accent" />}
+              <span className="flex w-3 shrink-0 justify-center">
+                {field === f ? <Check size={12} /> : null}
               </span>
-              <span className="flex-1">{s.label}</span>
-              {field === s.field && (
-                <span className="text-[11px] text-aura-text-3">{direction === 'asc' ? '升序' : '降序'}</span>
-              )}
+              <span>{SORT_LABELS[f]}</span>
             </button>
           ))}
-          <div className="my-1 h-px bg-aura-border" />
-          <p className="px-2.5 py-1 text-[11px] text-aura-text-3">点击同一项可切换升/降序</p>
         </div>
       )}
     </div>
   )
 }
 
-function ToolButton({
+/* ---------------- 查看菜单（5 种视图） ---------------- */
+
+function ViewMenu({
+  value,
+  onChange,
   label,
-  disabled = false,
-  danger = false,
-  onClick,
-  children,
 }: {
+  value: ViewMode
+  onChange: (v: ViewMode) => void
   label: string
-  disabled?: boolean
-  danger?: boolean
-  onClick: () => void
-  children: React.ReactNode
 }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
+  }, [open])
+
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={[
-        'flex h-8 w-8 items-center justify-center rounded-fluent fluent-transition',
-        disabled
-          ? 'cursor-default text-aura-text-3/40'
-          : danger
-            ? 'text-aura-text-2 hover:bg-red-50 hover:text-red-600'
-            : 'text-aura-text-2 hover:bg-aura-hover hover:text-aura-text active:bg-aura-active',
-      ].join(' ')}
-    >
-      {children}
-    </button>
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        title="更改视图"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex h-8 items-center gap-1.5 rounded-[6px] px-2 text-[12px] text-aura-text-2 fluent-transition hover:bg-aura-hover"
+      >
+        <LayoutGrid size={14} />
+        <span>{label}</span>
+        <ChevronDown size={12} className="text-aura-text-3" />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label="查看"
+          className="absolute right-0 top-[34px] z-50 w-[190px] overflow-hidden rounded-fluent-lg border border-aura-border bg-white py-1 shadow-fluent-pop animate-menu-in"
+        >
+          {VIEW_MODES.map((m) => (
+            <button
+              key={m.key}
+              type="button"
+              role="menuitemradio"
+              aria-checked={value === m.key}
+              onClick={() => {
+                onChange(m.key)
+                setOpen(false)
+              }}
+              className="flex h-8 w-full items-center gap-2 px-3 text-left text-[12.5px] text-aura-text fluent-transition hover:bg-aura-hover"
+            >
+              <span className="flex w-3 shrink-0 justify-center">
+                {value === m.key ? <Check size={12} /> : null}
+              </span>
+              <ViewGlyph mode={m.key} />
+              <span>{m.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 
-function ViewToggle({
-  active,
-  label,
-  onClick,
-  children,
-}: {
-  active: boolean
-  label: string
-  onClick: () => void
-  children: React.ReactNode
-}) {
+/** 菜单里的小预览图形（模拟该视图的排布） */
+function ViewGlyph({ mode }: { mode: ViewMode }) {
+  if (mode === 'details') {
+    return (
+      <span className="flex w-4 flex-col gap-[2px]">
+        {[0, 1, 2].map((i) => (
+          <span key={i} className="h-[2px] w-full rounded-full bg-aura-text-3/70" />
+        ))}
+      </span>
+    )
+  }
+  const n = mode === 'small' ? 3 : mode === 'medium' ? 2 : 1
+  const s = mode === 'small' ? 4 : mode === 'medium' ? 6 : 12
   return (
-    <button
-      type="button"
-      aria-label={label}
-      aria-pressed={active}
-      title={label}
-      onClick={onClick}
-      className={[
-        'flex h-6 w-7 items-center justify-center rounded-[5px] fluent-transition',
-        active
-          ? 'bg-aura-active text-aura-accent'
-          : 'text-aura-text-3 hover:bg-aura-hover hover:text-aura-text-2',
-      ].join(' ')}
-    >
-      {children}
-    </button>
+    <span className="flex w-4 items-center justify-center gap-[2px]">
+      {Array.from({ length: n }).map((_, i) => (
+        <span key={i} className="rounded-[1px] bg-aura-text-3/70" style={{ width: s, height: s }} />
+      ))}
+    </span>
   )
-}
-
-function Divider() {
-  return <div className="mx-1 h-5 w-px bg-aura-border" />
 }
 
 export default Toolbar

@@ -3,26 +3,33 @@ import { ImageOff } from 'lucide-react'
 
 /**
  * 图片缩略图单元格。
- * 通过 aura-file:// 自定义协议由 Chromium 直接解码，不走 base64 IPC。
- * loading=lazy + decoding=async 保证大目录滚动不卡顿。
+ *
+ * v1.1.0（BUG-016）：主进程已改为返回 256px 缩略图，这里按需请求接近显示尺寸的边长，
+ * 并强制 `loading="lazy"` + `decoding="async"`，保证大目录滚动不阻塞主线程。
  */
 export function Thumbnail({
   path,
   name,
   size = 128,
+  rounded = true,
 }: {
   path: string
   name: string
+  /** 显示边长，用于向上取合适的缩略图档位 */
   size?: number
+  rounded?: boolean
 }) {
   const [url, setUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
+
+  // 向上取档：128 / 256 / 384，避免为 96px 显示去解码 512px 的图
+  const bucket = size <= 128 ? 128 : size <= 256 ? 256 : 384
 
   useEffect(() => {
     let alive = true
     setUrl(null)
     setFailed(false)
-    void window.aura.fs.thumbUrl(path).then((res) => {
+    void window.aura.fs.thumbUrl(path, bucket).then((res) => {
       if (!alive) return
       if (res.ok) setUrl(res.data)
       else setFailed(true)
@@ -30,7 +37,7 @@ export function Thumbnail({
     return () => {
       alive = false
     }
-  }, [path])
+  }, [path, bucket])
 
   if (failed) {
     return (
@@ -53,8 +60,11 @@ export function Thumbnail({
       decoding="async"
       draggable={false}
       onError={() => setFailed(true)}
-      className="h-full w-full object-cover"
-      style={{ imageRendering: 'auto', maxWidth: size * 4 }}
+      className={[
+        // Win11 缩略图永远完整显示（contain），不裁切照片边缘
+        'h-full w-full object-contain',
+        rounded ? 'rounded-[4px]' : '',
+      ].join(' ')}
     />
   )
 }

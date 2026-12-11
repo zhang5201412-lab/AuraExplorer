@@ -1,4 +1,4 @@
-import { HardDrive } from 'lucide-react'
+import { IconDrive } from './FluentIcons'
 import type { DriveInfo } from '../types/ipc'
 import { formatSize } from '../lib/format'
 
@@ -37,9 +37,9 @@ export function ThisPCView({
               type="button"
               onDoubleClick={() => onOpen(`${d.letter}\\`)}
               onClick={() => onOpen(`${d.letter}\\`)}
-              className="flex items-center gap-3 rounded-fluent border border-aura-border bg-white px-3.5 py-3 text-left fluent-transition hover:border-aura-accent/40 hover:bg-aura-hover/60"
+              className="flex items-center gap-3 rounded-fluent-lg border border-aura-border bg-white px-3.5 py-3 text-left fluent-transition hover:border-aura-select-border hover:bg-aura-hover-soft"
             >
-              <HardDrive size={30} className="shrink-0 text-aura-accent" strokeWidth={1.4} />
+              <IconDrive size={34} letter={d.letter} className="shrink-0" />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[12.5px] font-medium text-aura-text">{d.label}</div>
                 <div className="mt-1.5 h-[4px] w-full overflow-hidden rounded-full bg-black/[0.08]">

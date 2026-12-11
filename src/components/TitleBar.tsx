@@ -1,9 +1,8 @@
-import { FolderHeart, Plus, X, Minus, Square, Copy } from 'lucide-react'
+import { Plus, X, Minus, Square, Copy } from 'lucide-react'
 import { useState } from 'react'
 import type { TabState } from '../hooks/useBrowser'
-import type { PinnedTab } from '../types/models'
 import { basename } from '../lib/format'
-import PinnedTabBar from './PinnedTabBar'
+import { AppMark, FluentFolder } from './FluentIcons'
 
 interface Props {
   tabs: TabState[]
@@ -11,18 +10,6 @@ interface Props {
   onActivate: (id: string) => void
   onClose: (id: string) => void
   onNew: () => void
-  /** 常驻标签数据与交互 */
-  pinnedTabs: PinnedTab[]
-  activePinId: string | null
-  invalidPinIds: Set<string>
-  onPinOpen: (tab: PinnedTab, newTab: boolean) => void
-  onPinContextMenu: (e: React.MouseEvent, tab: PinnedTab) => void
-  onPinDragStart: (e: React.DragEvent, tab: PinnedTab) => void
-  onPinDragOver: (e: React.DragEvent, tab: PinnedTab) => void
-  onPinDrop: (e: React.DragEvent, tab: PinnedTab) => void
-  onPinDragEnd: () => void
-  pinDragOverId: string | null
-  pinDraggingId: string | null
 }
 
 /**
@@ -36,17 +23,6 @@ export function TitleBar({
   onActivate,
   onClose,
   onNew,
-  pinnedTabs,
-  activePinId,
-  invalidPinIds,
-  onPinOpen,
-  onPinContextMenu,
-  onPinDragStart,
-  onPinDragOver,
-  onPinDrop,
-  onPinDragEnd,
-  pinDragOverId,
-  pinDraggingId,
 }: Props) {
   const [maximized, setMaximized] = useState(false)
 
@@ -68,28 +44,14 @@ export function TitleBar({
     >
       {/* 应用标识 */}
       <div className="app-drag flex items-center gap-2 pl-3 pr-2">
-        <div className="flex h-[22px] w-[22px] items-center justify-center rounded-md bg-aura-accent text-white">
-          <FolderHeart size={12} strokeWidth={2.4} />
-        </div>
+        <AppMark size={22} className="shrink-0" />
         <span className="app-drag whitespace-nowrap text-[12px] font-semibold tracking-tight text-aura-text">
           AuraExplorer
         </span>
       </div>
 
-      {/* 常驻标签区（位于应用标识与临时标签页之间，用细竖线分隔） */}
-      <PinnedTabBar
-        tabs={pinnedTabs}
-        activeId={activePinId}
-        invalidIds={invalidPinIds}
-        onOpen={onPinOpen}
-        onContextMenu={onPinContextMenu}
-        onDragStart={onPinDragStart}
-        onDragOver={onPinDragOver}
-        onDrop={onPinDrop}
-        onDragEnd={onPinDragEnd}
-        dragOverId={pinDragOverId}
-        draggingId={pinDraggingId}
-      />
+      {/* 与应用标识之间留一条细分隔线（常驻标签已迁出到独立快捷标签栏） */}
+      <div className="my-2.5 w-px shrink-0 bg-aura-border" />
 
       {/*
         标签页区：容器本身**保持可拖拽**（继承父级 app-drag），
@@ -125,10 +87,7 @@ export function TitleBar({
               {isActive && (
                 <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-aura-accent" />
               )}
-              <FolderHeart
-                size={12}
-                className={isActive ? 'shrink-0 text-aura-accent' : 'shrink-0 text-aura-text-3'}
-              />
+              <FluentFolder size={13} className="shrink-0" />
               <span className="truncate">{label}</span>
               {tabs.length > 1 && (
                 <button

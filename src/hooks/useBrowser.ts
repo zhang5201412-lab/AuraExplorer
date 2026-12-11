@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { FileEntry } from '../types/ipc'
-import type { SortDirection, SortField, ViewMode } from '../types/models'
+import type { SortDirection, SortField } from '../types/models'
 import { parentPath } from '../lib/format'
 
 /** 单个标签页的状态 */
@@ -18,7 +18,6 @@ export interface TabState {
   search: string
   sortField: SortField
   sortDirection: SortDirection
-  viewMode: ViewMode
   selected: Set<string>
   /** 正在重命名的条目路径 */
   renamingPath: string | null
@@ -41,7 +40,6 @@ function createTab(path = ''): TabState {
     search: '',
     sortField: 'name',
     sortDirection: 'asc',
-    viewMode: 'list',
     selected: new Set<string>(),
     renamingPath: null,
   }
@@ -101,7 +99,6 @@ export interface BrowserApi {
   refresh: () => Promise<void>
   setSearch: (v: string) => void
   setSort: (field: SortField) => void
-  setViewMode: (v: ViewMode) => void
   toggleSortDirection: () => void
   select: (path: string, mode: 'single' | 'toggle' | 'range') => void
   selectAll: () => void
@@ -307,7 +304,6 @@ export function useBrowser(showHidden = false): BrowserApi {
     patchActive({ sortDirection: tab.sortDirection === 'asc' ? 'desc' : 'asc' })
   }, [resolvedActiveId, patchActive])
 
-  const setViewMode = useCallback((v: ViewMode) => patchActive({ viewMode: v }), [patchActive])
 
   const select = useCallback(
     (path: string, mode: 'single' | 'toggle' | 'range') => {
@@ -381,7 +377,6 @@ export function useBrowser(showHidden = false): BrowserApi {
     refresh,
     setSearch,
     setSort,
-    setViewMode,
     toggleSortDirection,
     select,
     selectAll,
